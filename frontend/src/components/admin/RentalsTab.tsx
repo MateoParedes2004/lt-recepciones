@@ -10,7 +10,7 @@ import InvoiceFormModal from "./InvoiceFormModal";
 import type { Product, Rental, City, RentalPhase, CheckoutIntent, ShippingSettings, InvoiceSettingsView, LocateResult } from "../../types";
 import { quoteShipping } from "../../lib/shipping";
 import { MAX_COLOR_LENGTH, acceptsColor, describeWithColor } from "../../lib/manteles";
-import { formatKm, mapsDirectionsUrl, mapsPointUrl } from "../../lib/maps";
+import { extractLink, formatKm, isSafeLink, mapsDirectionsUrl, mapsPointUrl } from "../../lib/maps";
 import { BUSINESS, toWhatsappNumber, whatsappLinkTo } from "../../lib/site";
 import RentalsCalendar from "./RentalsCalendar";
 import ProductCombobox, { type ComboboxOption } from "./ProductCombobox";
@@ -47,7 +47,8 @@ const EMPTY_FORM: RentalForm = { clientName: "", clientPhone: "", cityId: "", sh
 const deliveryFormFields = (r: Rental): Pick<RentalForm, "deliveryInput" | "deliveryAddress" | "delivery" | "deliveryFrom" | "deliveryTo" | "pickupFrom" | "pickupTo"> => {
   const hasPoint = r.deliveryLat != null && r.deliveryLng != null;
   return {
-    deliveryInput: hasPoint ? `${r.deliveryLat}, ${r.deliveryLng}` : "",
+    // Se muestra el link que se pegó (si se guardó); si no, las coordenadas.
+    deliveryInput: r.deliveryUrl || (hasPoint ? `${r.deliveryLat}, ${r.deliveryLng}` : ""),
     deliveryAddress: r.deliveryAddress ?? "",
     delivery: hasPoint ? { lat: r.deliveryLat!, lng: r.deliveryLng!, km: r.deliveryKm ?? null } : null,
     deliveryFrom: r.deliveryWindowFrom ?? "",
@@ -238,7 +239,7 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
     const dropped = intent.items.filter((i) => !products.some((p) => p.id === i.productId));
     const items = intent.items
       .filter((i) => products.some((p) => p.id === i.productId))
-      .map((i) => ({ productId: String(i.productId), quantity: i.quantity, unitPrice: products.find((p) => p.id === i.productId)?.pricePerDay ?? 0, color: "" }));
+      .map((i) => ({ productId: String(i.productId), quantity: i.quantity, unitPrice: products.find((p) => p.id === i.productId)?.pricePerDay ?? 0, color: i.color ?? "" }));
     // El pedido pudo haber pedido un producto que después se dio de baja o se
     // borró: en vez de precargar menos ítems de los que el cliente pidió sin
     // decir nada, avisa cuáles quedaron afuera para que se agreguen a mano.
@@ -418,9 +419,9 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
     const wantsPdf = submitter?.dataset.quote === "true";
     const isQuote = editingId !== null ? editingQuote : wantsPdf;
 
-    // Pegó una ubicación pero no la calculó (o la cambió después): guardar
-    // así la perdería sin avisar.
-    if (rentalForm.deliveryInput.trim() && !rentalForm.delivery) {
+    // Pegó coordenadas sin calcularlas: guardar así las perdería sin avisar.
+    // Un link sí se guarda aunque no se calcule (queda para abrirlo desde el alquiler).
+    if (rentalForm.deliveryInput.trim() && !rentalForm.delivery && !extractLink(rentalForm.deliveryInput)) {
       toast.error('Tocá "Calcular" para leer la ubicación de entrega, o borrala si no la vas a usar.');
       return;
     }
@@ -468,6 +469,8 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
         deliveryLng: rentalForm.delivery?.lng ?? null,
         deliveryKm: rentalForm.delivery?.km ?? null,
         deliveryAddress: rentalForm.deliveryAddress.trim() || null,
+        // El link tal cual se pegó (null si se pegaron coordenadas o se borró).
+        deliveryUrl: extractLink(rentalForm.deliveryInput),
         // Horario en que el cliente espera la entrega y el retiro (vacío = sin horario).
         deliveryWindowFrom: rentalForm.deliveryFrom || null,
         deliveryWindowTo: rentalForm.deliveryTo || null,
@@ -686,6 +689,15 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
                         className="text-xs text-[#004080] mb-1 flex items-center underline hover:text-[#00294f]"
                       >
                         <Navigation className="w-3 h-3 mr-1" />Cómo llegar{rental.deliveryKm != null ? ` · ${formatKm(rental.deliveryKm)}` : ""}
+                      </a>
+                    )}
+                    {isSafeLink(rental.deliveryUrl) && (
+                      <a
+                        href={rental.deliveryUrl} target="_blank" rel="noopener noreferrer"
+                        title={rental.deliveryUrl}
+                        className="text-xs text-[#004080] mb-1 flex items-center underline hover:text-[#00294f]"
+                      >
+                        <MapPin className="w-3 h-3 mr-1" />Ver ubicación
                       </a>
                     )}
                     {rental.deliveryAddress && <p className="text-xs text-slate-500 mb-1 max-w-56">{rental.deliveryAddress}</p>}

@@ -7,6 +7,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUrl,
   Matches,
   Max,
   MaxLength,
@@ -98,6 +99,23 @@ export class CreateRentalDto {
   @IsString()
   @MaxLength(300)
   deliveryAddress?: string | null;
+
+  // El link de la ubicación tal cual se pegó (Google Maps, WhatsApp…). Solo
+  // http/https: el panel lo abre con un clic, nunca un "javascript:" ni similar.
+  @IsOptional()
+  // Recortado; vacío = sin link (null).
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() || null : value,
+  )
+  @IsUrl(
+    { protocols: ['http', 'https'], require_protocol: true },
+    {
+      message:
+        'El link de la ubicación no es válido: pegá el link de Google Maps (https://…).',
+    },
+  )
+  @MaxLength(2000)
+  deliveryUrl?: string | null;
 
   @IsOptional()
   @IsNumber()

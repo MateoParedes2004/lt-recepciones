@@ -8,7 +8,7 @@ export interface NewOrderEmailData {
   cityName: string | null;
   eventDate: Date | null;
   returnDate: Date | null;
-  items: { productName: string; quantity: number }[];
+  items: { productName: string; quantity: number; color?: string | null }[];
 }
 
 const formatPYG = (amount: number) =>
@@ -73,7 +73,10 @@ export class EmailService {
     if (!this.resend || !this.adminEmail) return;
 
     const itemsHtml = order.items
-      .map((i) => `<li>${i.quantity}x ${escapeHtml(i.productName)}</li>`)
+      .map(
+        (i) =>
+          `<li>${i.quantity}x ${escapeHtml(i.productName)}${i.color ? ` (${escapeHtml(i.color)})` : ''}</li>`,
+      )
       .join('');
     const dateLine =
       order.eventDate && order.returnDate

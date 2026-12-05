@@ -111,6 +111,9 @@ model Rental {
   deliveryLng     Float?
   // Referencia escrita para el que entrega ("Salón X, Av. Y c/ Z, portón negro").
   deliveryAddress String?
+  // El link tal cual se pegó (Google Maps, WhatsApp…), para abrir el lugar exacto
+  // desde el alquiler. Puede estar aunque no se hayan calculado las coordenadas.
+  deliveryUrl     String?
   // Km por calle desde el depósito, calculados al cargar la ubicación. Quedan
   // congelados como shippingPrice: si después cambia la fórmula, no se tocan.
   deliveryKm      Float?
@@ -293,6 +296,8 @@ model CheckoutIntentItem {
   productId        Int
   productName      String
   quantity         Int
+  // Color que eligió el cliente en el carrito (solo manteles y servilletas).
+  color            String?
 
   @@index([checkoutIntentId])
   @@index([productId])

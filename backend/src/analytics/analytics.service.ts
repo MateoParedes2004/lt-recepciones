@@ -14,7 +14,7 @@ import {
   utcToParaguayDate,
 } from '../common/timezone';
 import { deviceFromUserAgent, isBotUserAgent } from '../common/user-agent';
-import { MANTELES_CATEGORY_NAME } from '../common/categories';
+import { MANTELES_CATEGORY_NAME, acceptsColor } from '../common/categories';
 import {
   anticipationShare,
   clientKey,
@@ -205,16 +205,23 @@ export class AnalyticsService {
     // Se guarda el nombre que tenía cada producto en ese momento: si después
     // lo renombran o lo borran, el histórico sigue diciendo qué se pidió.
     const requested = new Map<number, number>();
+    const colors = new Map<number, string>();
     for (const item of dto.items ?? []) {
       requested.set(
         item.productId,
         (requested.get(item.productId) ?? 0) + item.quantity,
       );
+      if (item.color && !colors.has(item.productId))
+        colors.set(item.productId, item.color);
     }
     const products = requested.size
       ? await this.prisma.product.findMany({
           where: { id: { in: [...requested.keys()] } },
-          select: { id: true, name: true },
+          select: {
+            id: true,
+            name: true,
+            category: { select: { name: true } },
+          },
         })
       : [];
 
@@ -234,7 +241,15 @@ export class AnalyticsService {
       eventDate = undefined;
       returnDate = undefined;
     }
-    const orderItems = products.map((p) => ({ productId: p.id, productName: p.name, quantity: requested.get(p.id) ?? 1 }));
+    const orderItems = products.map((p) => ({
+      productId: p.id,
+      productName: p.name,
+      quantity: requested.get(p.id) ?? 1,
+      // El color solo vale en manteles y servilletas (igual que en un alquiler).
+      color: acceptsColor(p.category?.name, p.name)
+        ? (colors.get(p.id) ?? null)
+        : null,
+    }));
 
     const intent = await this.prisma.checkoutIntent.create({
       data: {

@@ -118,6 +118,8 @@ export interface Rental {
   deliveryLng?: number | null;
   /** Referencia escrita para el que entrega. */
   deliveryAddress?: string | null;
+  /** El link de la ubicación tal cual se pegó (Google Maps, WhatsApp…). */
+  deliveryUrl?: string | null;
   /** Km por calle desde el depósito, calculados al cargar la ubicación. */
   deliveryKm?: number | null;
   /** Horario en que el cliente espera la entrega y el retiro ("HH:MM", hora de Paraguay). */
@@ -226,6 +228,8 @@ export interface GalleryImage {
 export interface CartItem {
   product: Product;
   quantity: number;
+  /** Color elegido (solo manteles y servilletas; opcional). */
+  color?: string;
 }
 
 export interface CheckoutIntentItem {
@@ -233,6 +237,8 @@ export interface CheckoutIntentItem {
   productId: number;
   productName: string;
   quantity: number;
+  /** Color que eligió el cliente en el carrito (manteles y servilletas). */
+  color?: string | null;
 }
 
 // Pedido por WhatsApp (se registra cuando el cliente aprieta "Enviar pedido"

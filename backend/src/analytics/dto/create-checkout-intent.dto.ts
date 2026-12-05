@@ -1,4 +1,5 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
+import { cleanLabel } from '../../common/trim';
 import {
   ArrayMaxSize,
   IsArray,
@@ -22,6 +23,14 @@ export class CheckoutIntentItemDto {
   @Min(1)
   @Max(100_000)
   quantity: number;
+
+  // Color que eligió el cliente (opcional). Solo se guarda en manteles y
+  // servilletas; en cualquier otro producto se ignora (el endpoint es público).
+  @IsOptional()
+  @Transform(cleanLabel)
+  @IsString()
+  @MaxLength(40)
+  color?: string | null;
 }
 
 export class CreateCheckoutIntentDto {

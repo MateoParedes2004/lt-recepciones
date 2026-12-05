@@ -412,7 +412,8 @@ export function buildAlerts(
       id: "sin-ubicacion",
       tone: "azul",
       title: `${noPin.length} ${plural(noPin.length, "entrega próxima sin ubicación exacta", "entregas próximas sin ubicación exacta")}`,
-      detail: `No entran en la ruta: ${namesList(noPin.map((r) => r.clientName))}`,
+      // Puede que tengan el link guardado pero sin calcular: sin coordenadas no hay ruta.
+      detail: `No entran en la ruta hasta cargar y calcular su ubicación: ${namesList(noPin.map((r) => r.clientName))}`,
       target: "rentals",
       search: noPin.length === 1 ? noPin[0].clientName : undefined,
     });

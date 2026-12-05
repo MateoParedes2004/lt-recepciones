@@ -2,6 +2,7 @@
 
 import { Clock3, PackageCheck, PackageX, MapPin, CalendarDays } from "lucide-react";
 import type { CheckoutIntent } from "../../types";
+import { describeWithColor } from "../../lib/manteles";
 
 const formatPYG = (amount: number) => `Gs. ${amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
 // Fecha de calendario pura (medianoche UTC), mismo criterio que el resto del panel.
@@ -49,7 +50,7 @@ export default function PendingOrdersPanel({
                 <Clock3 className="w-3.5 h-3.5" /> {relativeTime(intent.createdAt)}
               </p>
               <p className="text-sm text-slate-800">
-                {intent.items.length > 0 ? intent.items.map((i) => `${i.quantity}x ${i.productName}`).join(", ") : "Sin productos detallados"}
+                {intent.items.length > 0 ? intent.items.map((i) => `${i.quantity}x ${describeWithColor(i.productName, i.color)}`).join(", ") : "Sin productos detallados"}
               </p>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-slate-500">
                 {intent.eventDate && intent.returnDate && (

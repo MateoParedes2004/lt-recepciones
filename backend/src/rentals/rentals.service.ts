@@ -26,11 +26,12 @@ const RENTAL_INCLUDE = {
 type RentalItemInput = { productId: number; quantity: number };
 const WINDOW_KEYS = ['deliveryWindowFrom', 'deliveryWindowTo', 'pickupWindowFrom', 'pickupWindowTo'] as const;
 type WindowKey = (typeof WINDOW_KEYS)[number];
-type DeliveryInput = Pick<CreateRentalDto, 'deliveryLat' | 'deliveryLng' | 'deliveryAddress' | 'deliveryKm' | WindowKey>;
+type DeliveryInput = Pick<CreateRentalDto, 'deliveryLat' | 'deliveryLng' | 'deliveryAddress' | 'deliveryUrl' | 'deliveryKm' | WindowKey>;
 type DeliveryFields = {
   deliveryLat?: number | null;
   deliveryLng?: number | null;
   deliveryAddress?: string | null;
+  deliveryUrl?: string | null;
   deliveryKm?: number | null;
 } & Partial<Record<WindowKey, string | null>>;
 
@@ -106,6 +107,8 @@ export class RentalsService {
       throw new BadRequestException('Los km de entrega se mandan junto con la ubicación (deliveryLat y deliveryLng).');
     }
     if (data.deliveryAddress !== undefined) fields.deliveryAddress = data.deliveryAddress?.trim() || null;
+    if (data.deliveryUrl !== undefined)
+      fields.deliveryUrl = data.deliveryUrl?.trim() || null;
     for (const key of WINDOW_KEYS) if (data[key] !== undefined) fields[key] = data[key] ?? null;
     return fields;
   }

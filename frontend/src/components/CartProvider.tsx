@@ -7,6 +7,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import CitySelector from "./CitySelector";
 import { getApiUrl, getImageUrl } from "../lib/api";
 import { firstTimeThisSession, track } from "../lib/track";
+import { MAX_COLOR_LENGTH, acceptsColor, describeWithColor } from "../lib/manteles";
 import type { CartItem, Product } from "../types";
 
 // 👇 Importamos la fuente corporativa
@@ -90,6 +91,10 @@ export default function CartProvider({ children }: { children: React.ReactNode }
   // WhatsApp — datos viejos. Una vez por carga de página, con el primer carrito
   // no vacío, lo sincronizamos con el catálogo actual.
   const reconciledRef = useRef(false);
+  // Rubro de cada producto (del catálogo actual): los productos que llegan desde
+  // las páginas del catálogo no traen su rubro, y hace falta para saber cuáles
+  // son manteles (llevan color).
+  const [categoryNames, setCategoryNames] = useState<Map<number, string>>(new Map());
   useEffect(() => {
     if (!isMounted || cart.length === 0 || reconciledRef.current) return;
     reconciledRef.current = true;
@@ -102,12 +107,14 @@ export default function CartProvider({ children }: { children: React.ReactNode }
         if (!Array.isArray(fresh)) return;
 
         const byId = new Map<number, Product>((fresh as Product[]).map((p) => [p.id, p]));
+        setCategoryNames(new Map((fresh as Product[]).flatMap((p) => (p.category?.name ? [[p.id, p.category.name] as const] : []))));
         setCart((prev) => {
           const next = prev.flatMap((item) => {
             const current = byId.get(item.product.id);
             // Ya no está en el catálogo (dado de baja/borrado) o se agotó.
             if (!current || current.totalStock <= 0) return [];
-            return [{ product: current, quantity: Math.min(item.quantity, current.totalStock) }];
+            // ...item: se conserva el color que ya había elegido.
+            return [{ ...item, product: current, quantity: Math.min(item.quantity, current.totalStock) }];
           });
           // Sin cambios reales, devolvemos el mismo estado para no re-renderizar.
           return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
@@ -198,6 +205,16 @@ export default function CartProvider({ children }: { children: React.ReactNode }
     }));
   };
 
+  // Color de un mantel o de servilletas (texto libre, opcional).
+  const updateColor = (productId: number, color: string) => {
+    setCart((prev) => prev.map((item) => (item.product.id === productId ? { ...item, color: color.slice(0, MAX_COLOR_LENGTH) } : item)));
+  };
+  // El color que vale para el pedido: solo en manteles y servilletas, sin espacios de más.
+  const takesColor = (product: Product) =>
+    acceptsColor(product.category?.name ?? categoryNames.get(product.id), product.name);
+  const colorOf = (item: CartItem): string | null =>
+    takesColor(item.product) ? item.color?.replace(/\s+/g, " ").trim() || null : null;
+
   const subTotalAmount = cart.reduce((acc, item) => acc + item.product.pricePerDay * item.quantity, 0);
   const totalAmount = subTotalAmount + shippingCost; 
   const formatPYG = (amount: number) => `Gs. ${amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
@@ -223,7 +240,7 @@ export default function CartProvider({ children }: { children: React.ReactNode }
     
     cart.forEach((item) => {
       const subtotal = item.product.pricePerDay * item.quantity;
-      message += `▪ *${item.quantity}x ${item.product.name}*\n  ${formatPYG(item.product.pricePerDay)} c/u ➔ _Subtotal: ${formatPYG(subtotal)}_\n`;
+      message += `▪ *${item.quantity}x ${describeWithColor(item.product.name, colorOf(item))}*\n  ${formatPYG(item.product.pricePerDay)} c/u ➔ _Subtotal: ${formatPYG(subtotal)}_\n`;
     });
     
     message += `┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈\n`;
@@ -252,7 +269,10 @@ export default function CartProvider({ children }: { children: React.ReactNode }
         cityName: selectedCityName,
         ...(selectedCityId !== null ? { cityId: selectedCityId } : {}),
         // Qué productos pidió: así el panel sabe cuáles son los más pedidos.
-        items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity })),
+        items: cart.map((item) => {
+          const color = colorOf(item);
+          return { productId: item.product.id, quantity: item.quantity, ...(color ? { color } : {}) };
+        }),
         ...(datesValid ? { eventDate, returnDate } : {}),
       }),
       keepalive: true,
@@ -357,6 +377,19 @@ export default function CartProvider({ children }: { children: React.ReactNode }
                               </div>
                               <button onClick={() => removeFromCart(item.product.id)} aria-label={`Quitar ${item.product.name} de la cotización`} className="text-xs text-red-500 hover:text-red-700 font-medium underline cursor-pointer">Quitar</button>
                             </div>
+                            {takesColor(item.product) && (
+                              <label className="mt-3 flex flex-col gap-1 text-xs font-sans text-slate-500 dark:text-slate-400">
+                                Color (opcional)
+                                <input
+                                  type="text"
+                                  value={item.color ?? ""}
+                                  maxLength={MAX_COLOR_LENGTH}
+                                  onChange={(e) => updateColor(item.product.id, e.target.value)}
+                                  placeholder="Ej. Blanco, Negro, Champagne"
+                                  className="w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-xl bg-white dark:bg-slate-900 text-base md:text-sm text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-blue-900 focus:outline-none"
+                                />
+                              </label>
+                            )}
                             {activeAvailability && item.quantity > limitFor(item.product) && (
                               <p role="alert" className="text-xs font-sans font-medium text-red-600 mt-2">
                                 {limitFor(item.product) === 0

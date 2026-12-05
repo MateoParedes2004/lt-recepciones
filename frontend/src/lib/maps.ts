@@ -15,6 +15,18 @@ export const mapsPointUrl = (lat: number, lng: number) =>
 export const mapsDirectionsUrl = (lat: number, lng: number) =>
   `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
 
+/**
+ * El primer link http/https de lo que se pegó (un link solo, o el mensaje
+ * entero de WhatsApp "Ubicación: https://maps.app.goo.gl/…"). null si no hay.
+ */
+export function extractLink(text: string): string | null {
+  const match = text.match(/https?:\/\/[^\s<>"']+/i);
+  return match ? match[0].replace(/[).,;]+$/, "").slice(0, 2000) : null;
+}
+
+/** Solo se abre un link que sea http/https (nunca "javascript:" u otros). */
+export const isSafeLink = (url: string | null | undefined): url is string => !!url && /^https?:\/\//i.test(url);
+
 /** "7,4 km" con la coma decimal de Paraguay. */
 export const formatKm = (km: number) =>
   `${km.toLocaleString("es-PY", { maximumFractionDigits: 1 })} km`;
