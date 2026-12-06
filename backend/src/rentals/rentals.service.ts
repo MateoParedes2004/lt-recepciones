@@ -8,6 +8,9 @@ import { UpdateRentalDto } from './dto/update-rental.dto';
 import { acceptsColor } from '../common/categories';
 import { findUnprintable } from '../common/printable';
 
+/** "Gs. 1.250.000", igual que en el panel (sin depender del ICU del servidor). */
+const formatGs = (amount: number) => `Gs. ${Math.round(amount).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
+
 export type RentalPhase = 'PRESUPUESTO' | 'RESERVADO' | 'EN_USO' | 'ATRASADO' | 'DEVUELTO' | 'CANCELADO';
 
 const RENTAL_INCLUDE = {
@@ -179,6 +182,15 @@ export class RentalsService {
     }
   }
 
+  /** Ningún alquiler puede tener una seña mayor a su total (sería un error de tipeo). */
+  private assertDeposit(deposit: number | null | undefined, total: number): void {
+    if (deposit != null && deposit > total) {
+      throw new BadRequestException(
+        `La seña (${formatGs(deposit)}) no puede ser mayor que el total del alquiler (${formatGs(total)}).`,
+      );
+    }
+  }
+
   // ----------------------------------------------------------------- crear
 
   /** `createdById`: quién lo carga (el usuario de la sesión), para mostrar "Cargado por". */
@@ -238,6 +250,7 @@ export class RentalsService {
         // se usa el precio vigente del producto en el catálogo.
         const priceFor = (item: RentalItemDto) => item.unitPrice ?? Number(byId.get(item.productId)!.pricePerDay);
         const itemsSubtotal = data.items.reduce((sum, item) => sum + priceFor(item) * item.quantity, 0);
+        this.assertDeposit(data.depositAmount, itemsSubtotal + shippingPrice);
 
         const created = await tx.rental.create({
           data: {
@@ -249,6 +262,7 @@ export class RentalsService {
             returnDate,
             totalPrice: itemsSubtotal + shippingPrice,
             shippingPrice,
+            depositAmount: data.depositAmount ?? null,
             cityId: data.cityId ?? null,
             ...delivery,
             items: {
@@ -417,6 +431,13 @@ export class RentalsService {
           update.totalPrice = itemsSubtotal + shippingPrice;
         }
 
+        // La seña se valida contra el total que queda DESPUÉS de este cambio:
+        // bajar el total por debajo de la seña ya cobrada también se rechaza.
+        if (data.depositAmount !== undefined) update.depositAmount = data.depositAmount;
+        const finalDeposit = data.depositAmount !== undefined ? data.depositAmount : current.depositAmount;
+        const finalTotal = update.totalPrice !== undefined ? Number(update.totalPrice) : Number(current.totalPrice);
+        this.assertDeposit(finalDeposit, finalTotal);
+
         return tx.rental.update({ where: { id }, data: update, include: RENTAL_INCLUDE });
       },
       { timeout: 15000 },
@@ -465,9 +486,12 @@ export class RentalsService {
     return this.activate(id, ['DEVUELTO', 'CANCELADO']);
   }
 
-  /** El cliente aceptó el presupuesto: pasa a alquiler y reserva el stock. */
-  confirm(id: number) {
-    return this.activate(id, ['PRESUPUESTO']);
+  /**
+   * El cliente aceptó el presupuesto: pasa a alquiler y reserva el stock.
+   * depositAmount: la seña que pagó para confirmar (undefined = no se toca).
+   */
+  confirm(id: number, depositAmount?: number | null) {
+    return this.activate(id, ['PRESUPUESTO'], depositAmount);
   }
 
   /**
@@ -493,7 +517,7 @@ export class RentalsService {
   }
 
   /** Pasa a ACTIVO desde alguno de los estados permitidos, comprobando que las unidades sigan libres. */
-  private async activate(id: number, from: string[]) {
+  private async activate(id: number, from: string[], depositAmount?: number | null) {
     const activated = await this.prisma.$transaction(
       async (tx) => {
         const current = await tx.rental.findUnique({ where: { id }, include: { items: true } });
@@ -521,10 +545,16 @@ export class RentalsService {
           }
         }
         await this.availability.assertCanFit(tx, wanted, products, current.eventDate, current.returnDate, id);
+        if (depositAmount !== undefined) this.assertDeposit(depositAmount, Number(current.totalPrice));
 
         return tx.rental.update({
           where: { id },
-          data: { status: 'ACTIVO', returnedAt: null, cancelledAt: null },
+          data: {
+            status: 'ACTIVO',
+            returnedAt: null,
+            cancelledAt: null,
+            ...(depositAmount !== undefined ? { depositAmount } : {}),
+          },
           include: RENTAL_INCLUDE,
         });
       },

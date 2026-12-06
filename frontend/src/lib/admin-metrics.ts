@@ -294,7 +294,7 @@ export function topUsedInMonth(rentals: Rental[], products: Product[], year: num
 }
 
 export type AlertTone = "rojo" | "ambar" | "azul";
-export type AlertTarget = "rentals" | "routes" | "products";
+export type AlertTarget = "rentals" | "quotes" | "routes" | "products";
 
 export interface PanelAlert {
   id: string;
@@ -382,7 +382,7 @@ export function buildAlerts(
       tone: "ambar",
       title: `${pendingOrders.length} ${plural(pendingOrders.length, "pedido por WhatsApp sin confirmar", "pedidos por WhatsApp sin confirmar")}`,
       detail: oldest === null ? "Esperando respuesta" : `El más antiguo espera hace ${timeAgo(oldest, now)}`,
-      target: "rentals",
+      target: "quotes",
     });
   }
 
@@ -396,7 +396,7 @@ export function buildAlerts(
       tone: "ambar",
       title: `${quotes.length} ${plural(quotes.length, "presupuesto", "presupuestos")} con el evento en menos de una semana`,
       detail: `Confirmalos o descartalos: ${namesList(quotes.map((r) => r.clientName))}`,
-      target: "rentals",
+      target: "quotes",
       search: quotes.length === 1 ? quotes[0].clientName : undefined,
     });
   }

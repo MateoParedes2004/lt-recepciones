@@ -35,7 +35,8 @@ const StatisticsTab = dynamic(() => import("../../components/admin/StatisticsTab
 });
 
 const SUBTITLES: Record<Exclude<Section, "home">, string> = {
-  rentals: "Reservas, presupuestos, devoluciones y pedidos por WhatsApp",
+  rentals: "Reservas confirmadas, entregas y devoluciones",
+  quotes: "Presupuestos sin confirmar y pedidos por WhatsApp",
   calendar: "Los alquileres día por día",
   routes: "El mejor orden para entregar y retirar",
   invoices: "Facturas electrónicas y presupuestos",
@@ -51,7 +52,7 @@ const SUBTITLES: Record<Exclude<Section, "home">, string> = {
 // La sección abierta viaja en la dirección (?seccion=rutas): recargar la
 // página o volver con el botón "atrás" del navegador no lleva siempre a Inicio.
 const SLUGS: Record<Section, string> = {
-  home: "inicio", rentals: "alquileres", calendar: "calendario", routes: "rutas", invoices: "facturacion",
+  home: "inicio", rentals: "alquileres", quotes: "presupuestos", calendar: "calendario", routes: "rutas", invoices: "facturacion",
   products: "productos", categories: "categorias", gallery: "galeria", cities: "zonas", statistics: "estadisticas",
   users: "usuarios", account: "mi-cuenta",
 };
@@ -64,7 +65,7 @@ const sectionFromUrl = (user: SessionUser): Section => {
 };
 
 /** Secciones con buscador propio (en el celular no se repite el general arriba). */
-const SECTIONS_WITH_SEARCH: ReadonlySet<Section> = new Set(["rentals", "calendar", "products", "invoices", "cities"]);
+const SECTIONS_WITH_SEARCH: ReadonlySet<Section> = new Set(["rentals", "quotes", "calendar", "products", "invoices", "cities"]);
 
 /** Pedido de abrir una pestaña con algo ya aplicado; `nonce` fuerza a volver a montarla. */
 interface OpenRequest { nonce: number; search?: string; newForm?: boolean; date?: string }
@@ -79,7 +80,7 @@ export default function AdminDashboard() {
   const [section, setSection] = useState<Section>(() => sectionFromUrl(user));
   // "?nuevo=1" (acceso directo "Nuevo presupuesto" del ícono de la app): abre el formulario de entrada.
   const [openRequest, setOpenRequest] = useState<OpenRequest>(() =>
-    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("nuevo") === "1" && section === "rentals"
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("nuevo") === "1" && (section === "rentals" || section === "quotes")
       ? { nonce: 1, newForm: true }
       : { nonce: 0 },
   );
@@ -181,7 +182,7 @@ export default function AdminDashboard() {
   const overdueRentalsCount = useMemo(() => rentals.filter((r) => r.phase === "ATRASADO").length, [rentals]);
 
   const openAlert = (a: PanelAlert) => navigate(a.target, { search: a.search });
-  const onSearchPick = (p: SearchPick) => navigate(p.kind === "rental" ? "rentals" : "products", { search: p.term });
+  const onSearchPick = (p: SearchPick) => navigate(p.kind === "product" ? "products" : p.quote ? "quotes" : "rentals", { search: p.term });
 
   const subtitle = section === "home"
     ? `${(() => {
@@ -197,7 +198,7 @@ export default function AdminDashboard() {
       active={section}
       onNavigate={(s) => navigate(s)}
       onLogout={handleLogout}
-      onNewQuote={() => navigate("rentals", { newForm: true })}
+      onNewQuote={() => navigate("quotes", { newForm: true })}
       badges={{ pendingOrders: pendingOrders.length, overdue: overdueRentalsCount }}
       user={user}
     >
@@ -245,6 +246,9 @@ export default function AdminDashboard() {
       )}
       {section === "rentals" && (
         <RentalsTab key={`rentals-${openRequest.nonce}`} {...rentalsProps} initialSearch={openRequest.search} startWithNewForm={openRequest.newForm} />
+      )}
+      {section === "quotes" && (
+        <RentalsTab key={`quotes-${openRequest.nonce}`} {...rentalsProps} mode="quotes" initialSearch={openRequest.search} startWithNewForm={openRequest.newForm} />
       )}
       {section === "calendar" && <RentalsTab key={`calendar-${openRequest.nonce}`} {...rentalsProps} initialView="calendario" />}
       {/* Las secciones del dueño solo se montan para el dueño (navigate y la dirección ya lo filtran). */}

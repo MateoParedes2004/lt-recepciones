@@ -5,12 +5,12 @@ import Image from "next/image";
 import { Great_Vibes } from "next/font/google";
 import {
   House, ClipboardList, CalendarDays, Truck, Receipt, Package, Tags, Camera, MapPin, BarChart3, LogOut, Menu, X,
-  Users, UserRound, Plus,
+  Users, UserRound, Plus, FileText,
 } from "lucide-react";
 import { ROLE_LABEL, type SessionUser } from "../../lib/session";
 
 export type Section =
-  | "home" | "rentals" | "calendar" | "routes" | "invoices"
+  | "home" | "rentals" | "quotes" | "calendar" | "routes" | "invoices"
   | "products" | "categories" | "gallery" | "cities" | "statistics"
   | "users" | "account";
 
@@ -22,6 +22,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
     items: [
       { id: "home", label: "Inicio", icon: House },
       { id: "rentals", label: "Alquileres", icon: ClipboardList },
+      { id: "quotes", label: "Presupuestos", icon: FileText },
       { id: "calendar", label: "Calendario", icon: CalendarDays },
       { id: "routes", label: "Rutas de reparto", icon: Truck },
       { id: "invoices", label: "Facturación", icon: Receipt },
@@ -54,17 +55,18 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
  * y facturación (lo mismo que le permite el servidor, ver backend/src/auth/roles.ts).
  * El servidor es quien controla de verdad: esto solo evita mostrar lo que daría error.
  */
-const SELLER_SECTIONS: ReadonlySet<Section> = new Set(["home", "rentals", "calendar", "invoices", "account"]);
+const SELLER_SECTIONS: ReadonlySet<Section> = new Set(["home", "rentals", "quotes", "calendar", "invoices", "account"]);
 export const canSee = (user: SessionUser, s: Section) => user.role === "ADMIN" || SELLER_SECTIONS.has(s);
 
 /**
  * Atajos de la barra de abajo en el celular: dos a cada lado del botón central
- * "+ Presupuesto" (lo más usado desde el teléfono). El resto está en "Más".
+ * "+ Presupuesto" (lo más usado desde el teléfono). El resto (Rutas,
+ * Calendario…) está en "Más".
  */
-const mobileTabs = (user: SessionUser): [NavItem, NavItem, NavItem] => [
+const MOBILE_TABS: [NavItem, NavItem, NavItem] = [
   { id: "home", label: "Inicio", icon: House },
   { id: "rentals", label: "Alquileres", icon: ClipboardList },
-  user.role === "ADMIN" ? { id: "routes", label: "Rutas", icon: Truck } : { id: "calendar", label: "Calendario", icon: CalendarDays },
+  { id: "quotes", label: "Presupuestos", icon: FileText },
 ];
 
 export const SECTION_LABELS: Record<Section, string> = Object.fromEntries(
@@ -109,12 +111,8 @@ function NavList({ active, onNavigate, badges, user }: { active: Section; onNavi
               >
                 <Icon className="w-5 h-5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
                 <span className="flex-1">{label}</span>
-                {id === "rentals" && (
-                  <span className="flex gap-1">
-                    <Badge value={badges.pendingOrders} tone="navy" label={`${badges.pendingOrders} pedidos por WhatsApp sin confirmar`} />
-                    <Badge value={badges.overdue} tone="red" label={`${badges.overdue} alquileres atrasados`} />
-                  </span>
-                )}
+                {id === "rentals" && <Badge value={badges.overdue} tone="red" label={`${badges.overdue} alquileres atrasados`} />}
+                {id === "quotes" && <Badge value={badges.pendingOrders} tone="navy" label={`${badges.pendingOrders} pedidos por WhatsApp sin confirmar`} />}
               </button>
             );
           })}
@@ -240,7 +238,7 @@ export default function AdminShell({
       {/* Atajos fijos abajo (celular): el botón central abre un presupuesto nuevo */}
       <nav aria-label="Atajos" className="lg:hidden fixed bottom-0 inset-x-0 z-30 grid grid-cols-5 items-end bg-white border-t border-slate-200 px-1.5 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))]">
         {(() => {
-          const [first, second, third] = mobileTabs(user);
+          const [first, second, third] = MOBILE_TABS;
           const tab = ({ id, label, icon: Icon }: NavItem) => {
             const isActive = active === id;
             return (
@@ -253,7 +251,7 @@ export default function AdminShell({
               >
                 <Icon className="w-5.5 h-5.5" strokeWidth={isActive ? 1.9 : 1.5} aria-hidden="true" />
                 {label}
-                {id === "rentals" && badges.pendingOrders + badges.overdue > 0 && (
+                {((id === "rentals" && badges.overdue > 0) || (id === "quotes" && badges.pendingOrders > 0)) && (
                   <span className="absolute top-1.5 right-[calc(50%-1.1rem)] w-2.5 h-2.5 rounded-full bg-[#b42318] border-2 border-white" aria-hidden="true" />
                 )}
               </button>

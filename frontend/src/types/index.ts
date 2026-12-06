@@ -109,6 +109,8 @@ export interface Rental {
   /** Productos + envío. El envío queda congelado al precio de la ciudad en el momento de elegirla. */
   totalPrice: number;
   shippingPrice?: number;
+  /** Seña que ya pagó el cliente, en Gs. (null = no se registró). Nunca supera totalPrice. */
+  depositAmount?: number | null;
   createdAt: string;
   updatedAt: string;
   cityId?: number | null;

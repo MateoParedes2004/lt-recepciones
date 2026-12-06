@@ -5,6 +5,7 @@ import { JwtAuthGuard, type AuthenticatedUser } from '../auth/jwt-auth.guard';
 import { AllowRoles } from '../auth/roles';
 import { CreateRentalDto } from './dto/create-rental.dto';
 import { UpdateRentalDto } from './dto/update-rental.dto';
+import { ConfirmRentalDto } from './dto/confirm-rental.dto';
 import { RentalAvailabilityQueryDto } from './dto/availability-query.dto';
 import { ProductHoldersQueryDto } from './dto/product-holders-query.dto';
 
@@ -68,10 +69,11 @@ export class RentalsController {
     return this.rentalsService.reopen(id);
   }
 
-  // El cliente aceptó el presupuesto: pasa a alquiler y reserva el stock.
+  // El cliente aceptó el presupuesto: pasa a alquiler y reserva el stock
+  // (opcionalmente registrando la seña que pagó para confirmar).
   @Patch(':id/confirm')
-  confirm(@Param('id', ParseIntPipe) id: number) {
-    return this.rentalsService.confirm(id);
+  confirm(@Param('id', ParseIntPipe) id: number, @Body() data: ConfirmRentalDto) {
+    return this.rentalsService.confirm(id, data?.depositAmount);
   }
 
   // Solo borra presupuestos; un alquiler confirmado se anula (queda en el historial).

@@ -39,9 +39,10 @@ interface RentalFormItem { productId: string; quantity: number | string; unitPri
 interface DeliveryPoint { lat: number; lng: number; km: number | null; method?: LocateResult["method"]; durationMinutes?: number | null; provider?: string | null; warning?: string | null }
 // deliveryInput = lo que se pegó (link o coordenadas); delivery = el punto ya
 // leído. Si se cambia el texto, el punto se descarta hasta volver a calcular.
-interface RentalForm { clientName: string; clientPhone: string; cityId: string; shippingPrice: number | string; eventDate: string; returnDate: string; items: RentalFormItem[]; deliveryInput: string; deliveryAddress: string; delivery: DeliveryPoint | null; deliveryFrom: string; deliveryTo: string; pickupFrom: string; pickupTo: string }
+// deposit: seña pagada en Gs. como texto del <input> ("" = sin registrar).
+interface RentalForm { clientName: string; clientPhone: string; cityId: string; shippingPrice: number | string; deposit: string; eventDate: string; returnDate: string; items: RentalFormItem[]; deliveryInput: string; deliveryAddress: string; delivery: DeliveryPoint | null; deliveryFrom: string; deliveryTo: string; pickupFrom: string; pickupTo: string }
 
-const EMPTY_FORM: RentalForm = { clientName: "", clientPhone: "", cityId: "", shippingPrice: "", eventDate: "", returnDate: "", items: [{ productId: "", quantity: 1, unitPrice: "", color: "" }], deliveryInput: "", deliveryAddress: "", delivery: null, deliveryFrom: "", deliveryTo: "", pickupFrom: "", pickupTo: "" };
+const EMPTY_FORM: RentalForm = { clientName: "", clientPhone: "", cityId: "", shippingPrice: "", deposit: "", eventDate: "", returnDate: "", items: [{ productId: "", quantity: 1, unitPrice: "", color: "" }], deliveryInput: "", deliveryAddress: "", delivery: null, deliveryFrom: "", deliveryTo: "", pickupFrom: "", pickupTo: "" };
 
 // La ubicación guardada de un alquiler, como la espera el formulario.
 const deliveryFormFields = (r: Rental): Pick<RentalForm, "deliveryInput" | "deliveryAddress" | "delivery" | "deliveryFrom" | "deliveryTo" | "pickupFrom" | "pickupTo"> => {
@@ -61,11 +62,11 @@ const deliveryFormFields = (r: Rental): Pick<RentalForm, "deliveryInput" | "deli
 // Quién tiene reservadas las unidades de un producto en el rango consultado (detalle de un conflicto de stock).
 interface StockHolder { rentalId: number; clientName: string; quantity: number; eventDate: string; returnDate: string; phase: RentalPhase; daysOverdue: number }
 
-// Filtros por etapa. El orden es el de las pastillas en pantalla.
+// Filtros por etapa de la pestaña Alquileres (los presupuestos tienen la suya).
+// El orden es el de las pastillas en pantalla.
 type PhaseFilter = "TODOS" | RentalPhase;
 const FILTERS: { key: PhaseFilter; label: string }[] = [
   { key: "TODOS", label: "Todos" },
-  { key: "PRESUPUESTO", label: "Presupuestos" },
   { key: "ATRASADO", label: "Atrasados" },
   { key: "EN_USO", label: "En uso" },
   { key: "RESERVADO", label: "Reservados" },
@@ -98,11 +99,102 @@ function PhaseBadge({ rental }: { rental: Rental }) {
   }
 }
 
+// Seña: lo que se escribe en el campo ("" = sin registrar) y su valor en Gs. enteros.
+const depositValue = (text: string): number | null => (text.trim() === "" ? null : Math.round(Number(text)));
+const depositText = (amount: number | null | undefined) => (amount == null ? "" : String(amount));
+// El guaraní no tiene centavos: si un total quedó con decimales (precio cargado así),
+// pagar su parte entera ya es "pagado completo".
+const isFullyPaid = (deposit: number, total: number) => total - deposit < 1;
+// Porcentaje pagado, sin redondear para arriba: 99,6 % no es "100 %" (falta plata).
+const paidPercent = (deposit: number, total: number) => (isFullyPaid(deposit, total) ? 100 : Math.floor((deposit / total) * 100));
+
+/** Seña en Gs. y en % del total, enlazados: escribir uno calcula el otro. */
+function DepositFields({ total, value, onChange, idPrefix }: { total: number; value: string; onChange: (text: string) => void; idPrefix: string }) {
+  const amount = depositValue(value);
+  const valid = amount !== null && Number.isFinite(amount);
+  const pct = valid && total > 0 ? Math.round((amount / total) * 100) : null;
+  const over = valid && amount > total;
+  const setPercent = (text: string) => {
+    if (text.trim() === "") { onChange(""); return; }
+    const n = Number(text);
+    // Para abajo: con un total con decimales, redondear para arriba se pasaría del total.
+    if (Number.isFinite(n) && n >= 0) onChange(String(Math.floor((total * Math.min(n, 100)) / 100)));
+  };
+  return (
+    <div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="relative w-40">
+          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">Gs.</span>
+          <input
+            id={`${idPrefix}-gs`} type="number" min="0" step="1" inputMode="numeric" placeholder="0"
+            aria-label="Seña pagada en guaraníes"
+            // Un texto que no es número (ej. "1e") llega como "": no se toma como "sin seña",
+            // que al guardar la borraría sin avisar; queda el último monto válido.
+            value={value} onChange={(e) => { if (!e.target.validity.badInput) onChange(e.target.value); }}
+            className={`w-full pl-10 pr-2 py-2 border rounded-xl text-slate-900 bg-white ${over ? "border-red-300" : ""}`}
+          />
+        </div>
+        <div className="relative w-24">
+          <input
+            type="number" min="0" max="100" step="1" inputMode="numeric" placeholder="0" disabled={total <= 0}
+            aria-label="Seña en porcentaje del total"
+            value={pct ?? ""} onChange={(e) => setPercent(e.target.value)}
+            className="w-full pl-3 pr-7 py-2 border rounded-xl text-slate-900 bg-white disabled:bg-slate-100"
+          />
+          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">%</span>
+        </div>
+        {total > 0 && [30, 50].map((p) => (
+          <button key={p} type="button" onClick={() => setPercent(String(p))} className="px-2.5 py-1.5 rounded-lg bg-white border border-[#004080]/20 text-xs font-bold text-[#004080] hover:bg-[#d5e4f2] cursor-pointer">{p}%</button>
+        ))}
+        {total > 0 && (
+          <button type="button" onClick={() => onChange(String(Math.floor(total)))} className="px-2.5 py-1.5 rounded-lg bg-white border border-[#004080]/20 text-xs font-bold text-[#004080] hover:bg-[#d5e4f2] cursor-pointer">Pagó todo</button>
+        )}
+      </div>
+      {over ? (
+        <p role="alert" className="mt-1.5 text-xs font-medium text-red-600">La seña no puede ser mayor que el total ({formatPYG(Math.round(total))}).</p>
+      ) : valid && amount > 0 && total > 0 ? (
+        <p className="mt-1.5 text-xs text-slate-600">
+          {isFullyPaid(amount, total) ? "Pagado completo." : <>Pagó el {paidPercent(amount, total)}% · falta <b>{formatPYG(Math.round(total - amount))}</b></>}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** En la lista: cuánto de la seña ya pagó el cliente. */
+function DepositInfo({ rental }: { rental: Rental }) {
+  const total = Number(rental.totalPrice) || 0;
+  const deposit = rental.depositAmount;
+  if (deposit == null || total <= 0) {
+    return rental.status === "ACTIVO" ? <p className="mt-1.5 text-xs font-normal text-slate-400">Sin seña registrada</p> : null;
+  }
+  const pct = paidPercent(deposit, total);
+  const muted = rental.status === "CANCELADO";
+  return (
+    <div className={`mt-1.5 w-36 ${muted ? "opacity-60" : ""}`} title={`Seña: ${formatPYG(Math.round(deposit))} de ${formatPYG(Math.round(total))}`}>
+      <p className={`text-xs font-bold ${pct >= 100 ? "text-emerald-700" : "text-[#004080]"}`}>{pct >= 100 ? "Pagado 100%" : `Seña ${pct}%`}</p>
+      <div className="mt-1 h-1.5 rounded-full bg-slate-200 overflow-hidden" role="img" aria-label={`Pagó el ${pct}% del total`}>
+        <div className={`h-full rounded-full ${pct >= 100 ? "bg-emerald-500" : "bg-[#004080]"}`} style={{ width: `${pct}%` }} />
+      </div>
+      {pct < 100 && <p className="mt-1 text-[11px] font-normal text-slate-500">Falta {formatPYG(Math.round(total - deposit))}</p>}
+    </div>
+  );
+}
+
 // initialSearch / initialView / startWithNewForm: el panel abre la pestaña ya
 // filtrada por un cliente (buscador de arriba), en el calendario (menú
 // "Calendario") o con el formulario de alquiler nuevo (botón "Nuevo alquiler").
 // Solo cuentan al montarse: el panel cambia la key para volver a aplicarlos.
-export default function RentalsTab({ rentals, products, cities, shippingSettings, pendingOrders, fetchData, isLoadingData, initialSearch = "", initialView = "lista", startWithNewForm = false }: { rentals: Rental[], products: Product[], cities: City[], shippingSettings: ShippingSettings | null, pendingOrders: CheckoutIntent[], fetchData: () => void, isLoadingData: boolean, initialSearch?: string, initialView?: "lista" | "calendario", startWithNewForm?: boolean }) {
+// mode: "rentals" muestra solo lo confirmado (y su historial); "quotes", los
+// presupuestos sin confirmar y los pedidos por WhatsApp. El formulario es el mismo.
+export default function RentalsTab({ rentals: allRentals, products, cities, shippingSettings, pendingOrders, fetchData, isLoadingData, mode = "rentals", initialSearch = "", initialView = "lista", startWithNewForm = false }: { rentals: Rental[], products: Product[], cities: City[], shippingSettings: ShippingSettings | null, pendingOrders: CheckoutIntent[], fetchData: () => void, isLoadingData: boolean, mode?: "rentals" | "quotes", initialSearch?: string, initialView?: "lista" | "calendario", startWithNewForm?: boolean }) {
+  const quotesMode = mode === "quotes";
+  // Los de esta pestaña. El formulario de edición busca en todos (allRentals):
+  // al confirmar o pasar a presupuesto, el alquiler cambia de pestaña.
+  const rentals = useMemo(
+    () => allRentals.filter((r) => (r.status === "PRESUPUESTO") === quotesMode),
+    [allRentals, quotesMode],
+  );
   // Calculadora "km → envío": arranca con los km de la ciudad elegida, para
   // ajustarlos a la dirección exacta.
   const [calcKm, setCalcKm] = useState("");
@@ -136,13 +228,17 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
   const [holdersFor, setHoldersFor] = useState<{ productId: number; eventDate: string; returnDate: string } | null>(null);
   const [holders, setHolders] = useState<StockHolder[] | "loading" | "error" | null>(null);
 
-  const editingRental = editingId !== null ? rentals.find((r) => r.id === editingId) ?? null : null;
+  const editingRental = editingId !== null ? allRentals.find((r) => r.id === editingId) ?? null : null;
   // Uno devuelto o anulado ya no ocupa stock: solo se corrigen sus datos de contacto.
   const scheduleLocked = !!editingRental && editingRental.status !== "ACTIVO" && editingRental.status !== "PRESUPUESTO";
   const editingQuote = editingRental?.status === "PRESUPUESTO";
   // Alquiler que se está facturando (abre el formulario de factura).
   const [invoicingRental, setInvoicingRental] = useState<Rental | null>(null);
   const [quotePdfBusyId, setQuotePdfBusyId] = useState<number | null>(null);
+  // Presupuesto que se está confirmando (ventana con la seña) y la seña escrita.
+  const [confirmingQuote, setConfirmingQuote] = useState<Rental | null>(null);
+  const [confirmDeposit, setConfirmDeposit] = useState("");
+  const [isConfirming, setIsConfirming] = useState(false);
 
   const phaseOf = (r: Rental): RentalPhase => r.phase ?? (r.status === "ACTIVO" ? "EN_USO" : r.status);
   const counts = useMemo(() => {
@@ -216,6 +312,7 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
       clientPhone: r.clientPhone ?? "",
       cityId: r.cityId ? String(r.cityId) : "",
       shippingPrice: r.shippingPrice ?? 0,
+      deposit: depositText(r.depositAmount),
       eventDate: toInputDate(r.eventDate),
       returnDate: toInputDate(r.returnDate),
       items: r.items.map((i) => ({ productId: String(i.productId), quantity: i.quantity, unitPrice: i.unitPrice ?? i.product?.pricePerDay ?? 0, color: i.color ?? "" })),
@@ -251,6 +348,7 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
       clientPhone: "",
       cityId: matchedCity ? String(matchedCity.id) : "",
       shippingPrice: matchedCity ? matchedCity.price : "",
+      deposit: "",
       eventDate: intent.eventDate ? toInputDate(intent.eventDate) : "",
       returnDate: intent.returnDate ? toInputDate(intent.returnDate) : "",
       items: items.length > 0 ? items : [{ productId: "", quantity: 1, unitPrice: "", color: "" }],
@@ -426,6 +524,16 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
       return;
     }
 
+    const deposit = depositValue(rentalForm.deposit);
+    if (deposit !== null && !(deposit >= 0)) {
+      toast.error("La seña tiene que ser un monto en guaraníes (o dejala vacía).");
+      return;
+    }
+    if (deposit !== null && deposit > formTotal.total) {
+      toast.error(`La seña (${formatPYG(deposit)}) no puede ser mayor que el total (${formatPYG(formTotal.total)}).`);
+      return;
+    }
+
     if (!scheduleLocked) {
       // El buscador de productos ya no es un <select required>: sin esto, un
       // renglón sin producto elegido pasaría la validación nativa del form.
@@ -476,6 +584,10 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
         deliveryWindowTo: rentalForm.deliveryTo || null,
         pickupWindowFrom: rentalForm.pickupFrom || null,
         pickupWindowTo: rentalForm.pickupTo || null,
+        // La seña solo se manda si cambió (al crear: si se cargó). Así, si Vercel
+        // publica antes que Render, el servidor viejo —que rechaza campos que no
+        // conoce— sigue aceptando todo lo que no toque la seña.
+        ...(deposit !== (editingRental?.depositAmount ?? null) ? { depositAmount: deposit } : {}),
       };
       const schedule = scheduleLocked ? {} : {
         eventDate: new Date(rentalForm.eventDate).toISOString(),
@@ -510,12 +622,13 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
         const saved: Rental = await res.json();
         closeRentalModal();
         fetchData();
+        // Si se creó en la otra pestaña, se avisa dónde quedó (si no, "desaparece" de la lista).
         toast.success(
           editingId !== null
             ? `${isQuote ? "Presupuesto" : "Alquiler"} actualizado.`
             : isQuote
-              ? "Presupuesto guardado: no reserva stock hasta que lo confirmes."
-              : "Alquiler registrado: el stock quedó reservado para esas fechas.",
+              ? `Presupuesto guardado${quotesMode ? "" : " (está en Presupuestos)"}: no reserva stock hasta que lo confirmes.`
+              : `Alquiler registrado${quotesMode ? " (está en Alquileres)" : ""}: el stock quedó reservado para esas fechas.`,
         );
         if (wantsPdf) await sendQuotePdf(saved);
       } else {
@@ -526,14 +639,13 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
 
   // Devolver, anular y reabrir no tocan contadores: el servidor calcula la
   // disponibilidad desde el estado de cada alquiler, así que solo cambia el estado.
-  const changeStatus = async (r: Rental, action: "return" | "cancel" | "reopen" | "confirm" | "discard") => {
+  const changeStatus = async (r: Rental, action: "return" | "cancel" | "reopen" | "discard") => {
     const invoice = currentInvoice(r);
     const invoiceWarning = invoice ? `\n\nOjo: tiene la factura ${formatInvoiceNumber(invoice)}. Anulala aparte en Factura Electrónica (hasta 48 h después de emitida).` : "";
     const texts = {
       return: { confirm: "¿Confirmás que el cliente devolvió todos los productos? Las unidades quedan libres de nuevo.", ok: "Devolución registrada: las unidades quedaron libres.", fail: "No se pudo registrar la devolución" },
       cancel: { confirm: `¿Anular el alquiler de ${r.clientName}? Las unidades reservadas quedan libres y el alquiler deja de contar en las estadísticas.${invoiceWarning}`, ok: "Alquiler anulado: las unidades quedaron libres.", fail: "No se pudo anular el alquiler" },
       reopen: { confirm: `¿Reabrir el alquiler de ${r.clientName}? Vuelve a ocupar sus unidades (se comprueba que sigan libres).`, ok: "Alquiler reabierto.", fail: "No se pudo reabrir el alquiler" },
-      confirm: { confirm: `¿${r.clientName} aceptó el presupuesto? Pasa a alquiler y reserva el stock para esas fechas (se comprueba que siga libre).`, ok: "Presupuesto confirmado: el stock quedó reservado.", fail: "No se pudo confirmar el presupuesto" },
       discard: { confirm: `¿Descartar el presupuesto de ${r.clientName}? Se borra definitivamente.`, ok: "Presupuesto descartado.", fail: "No se pudo descartar el presupuesto" },
     }[action];
     if (!window.confirm(texts.confirm)) return;
@@ -546,6 +658,36 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
       if (res.ok) { fetchData(); toast.success(texts.ok); }
       else toast.error(`${texts.fail}: ${await readApiError(res)}`);
     } catch { toast.error("Error de conexión. Revisá tu internet e intentá de nuevo."); }
+  };
+
+  // Confirmar un presupuesto: ventana propia para registrar la seña que pagó el cliente.
+  const openConfirmQuote = (r: Rental) => { setConfirmingQuote(r); setConfirmDeposit(depositText(r.depositAmount)); };
+  const closeConfirmQuote = () => { if (!isConfirming) { setConfirmingQuote(null); setConfirmDeposit(""); } };
+  const submitConfirmQuote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const r = confirmingQuote;
+    if (!r || isConfirming) return;
+    const total = Number(r.totalPrice) || 0;
+    const deposit = depositValue(confirmDeposit);
+    if (deposit !== null && !(deposit >= 0)) { toast.error("La seña tiene que ser un monto en guaraníes (o dejala vacía)."); return; }
+    if (deposit !== null && deposit > total) { toast.error(`La seña (${formatPYG(deposit)}) no puede ser mayor que el total (${formatPYG(total)}).`); return; }
+    setIsConfirming(true);
+    try {
+      // La seña solo viaja si cambió respecto de la que ya tenía el presupuesto.
+      const changed = deposit !== (r.depositAmount ?? null);
+      const res = await apiFetch(`/rentals/${r.id}/confirm`, {
+        method: "PATCH",
+        ...(changed ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ depositAmount: deposit }) } : {}),
+      });
+      if (res.ok) {
+        setConfirmingQuote(null);
+        setConfirmDeposit("");
+        fetchData();
+        toast.success("Presupuesto confirmado: pasó a Alquileres y el stock quedó reservado.");
+      } else {
+        toast.error(`No se pudo confirmar el presupuesto: ${await readApiError(res)}`);
+      }
+    } catch { toast.error("Error de conexión. Revisá tu internet e intentá de nuevo."); } finally { setIsConfirming(false); }
   };
 
   // PDF del presupuesto con los datos del emisor de Factura Electrónica. En el
@@ -611,13 +753,13 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
           </div>
           {/* En el celular está el "+ Presupuesto" de la barra de abajo (acá se partía en dos renglones) */}
           <button onClick={openNewRental} className="hidden lg:flex items-center bg-[#004080] text-white px-5 py-2.5 rounded-xl hover:bg-[#00294f] transition-colors font-medium shadow-md cursor-pointer whitespace-nowrap">
-            <Plus className="w-5 h-5 mr-2" /> Nuevo Alquiler
+            <Plus className="w-5 h-5 mr-2" /> {quotesMode ? "Nuevo Presupuesto" : "Nuevo Alquiler"}
           </button>
         </div>
       </div>
 
       {/* Pedidos nuevos por WhatsApp sin confirmar todavía */}
-      <PendingOrdersPanel intents={pendingOrders} onConvert={openPrefilledRental} onDiscard={discardIntent} />
+      {quotesMode && <PendingOrdersPanel intents={pendingOrders} onConvert={openPrefilledRental} onDiscard={discardIntent} />}
 
       {/* Aviso de atrasos: la mercadería debería haber vuelto y sigue ocupando stock */}
       {counts.ATRASADO > 0 && (
@@ -632,7 +774,8 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
         </div>
       )}
 
-      {/* Filtros por etapa */}
+      {/* Filtros por etapa (los presupuestos tienen su propia pestaña) */}
+      {!quotesMode && (
       <div className="px-6 pt-5 flex flex-wrap gap-2" role="group" aria-label="Filtrar por estado">
         {FILTERS.map((f) => (
           <button
@@ -651,6 +794,7 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
           </button>
         ))}
       </div>
+      )}
 
       {view === "calendario" ? (
         isLoadingData ? (
@@ -672,7 +816,7 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
           </thead>
           <tbody className="divide-y divide-slate-100">
             {isLoadingData ? <tr><td colSpan={5} className="text-center py-8 text-slate-500">Cargando...</td></tr> :
-             visibleRentals.length === 0 ? <tr><td colSpan={5} className="text-center py-12 text-slate-500"><CalendarDays className="w-12 h-12 text-slate-300 mx-auto mb-3"/>{rentals.length === 0 ? "No hay alquileres." : "No hay alquileres con ese filtro."}</td></tr> :
+             visibleRentals.length === 0 ? <tr><td colSpan={5} className="text-center py-12 text-slate-500"><CalendarDays className="w-12 h-12 text-slate-300 mx-auto mb-3"/>{quotesMode ? (rentals.length === 0 ? "No hay presupuestos sin confirmar." : "Ningún presupuesto coincide con la búsqueda.") : rentals.length === 0 ? "No hay alquileres." : "No hay alquileres con ese filtro."}</td></tr> :
              visibleRentals.map((rental) => (
                 <tr key={rental.id} className={`hover:bg-slate-50 transition-colors ${phaseOf(rental) === "ATRASADO" ? "bg-red-50/40" : ""}`}>
                   <td className="px-6 py-4">
@@ -716,7 +860,10 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
                       ))}
                     </ul>
                   </td>
-                  <td className={`px-6 py-4 font-bold ${rental.status === "CANCELADO" ? "text-slate-400 line-through" : "text-slate-900"}`}>{formatPYG(Number(rental.totalPrice))}</td>
+                  <td className="px-6 py-4">
+                    <p className={`font-bold ${rental.status === "CANCELADO" ? "text-slate-400 line-through" : "text-slate-900"}`}>{formatPYG(Number(rental.totalPrice))}</p>
+                    <DepositInfo rental={rental} />
+                  </td>
                   <td className="px-6 py-4">
                     <PhaseBadge rental={rental} />
                     {rental.status === "DEVUELTO" && rental.returnedAt && (
@@ -730,7 +877,7 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
                     <div className="flex flex-col items-end gap-2">
                       {rental.status === "PRESUPUESTO" && (
                         <>
-                          <button onClick={() => changeStatus(rental, "confirm")} className="flex items-center justify-end w-full text-sm font-bold text-emerald-600 hover:text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-3 py-2 rounded-lg transition-colors cursor-pointer">
+                          <button onClick={() => openConfirmQuote(rental)} className="flex items-center justify-end w-full text-sm font-bold text-emerald-600 hover:text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-3 py-2 rounded-lg transition-colors cursor-pointer">
                             <BadgeCheck className="w-4 h-4 mr-1" /> Confirmar
                           </button>
                           <button onClick={() => sendQuotePdf(rental)} disabled={quotePdfBusyId === rental.id} title="Enviar el presupuesto en PDF (WhatsApp, correo…)" className="flex items-center justify-end w-full text-sm font-bold text-[#004080] hover:text-[#00294f] bg-[#e8f0f8] hover:bg-[#d3e3f2] px-3 py-2 rounded-lg transition-colors cursor-pointer disabled:opacity-60">
@@ -771,7 +918,7 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
                         </button>
                       )}
                       <div className="flex items-center gap-2">
-                        <button onClick={() => openEditRental(rental)} aria-label={`Editar el alquiler de ${rental.clientName}`} title="Editar" className="p-2 text-slate-400 hover:text-[#004080] hover:bg-[#e8f0f8] rounded-lg cursor-pointer transition-colors"><Pencil className="w-4 h-4" /></button>
+                        <button onClick={() => openEditRental(rental)} aria-label={`Editar el ${rental.status === "PRESUPUESTO" ? "presupuesto" : "alquiler"} de ${rental.clientName}`} title="Editar" className="p-2 text-slate-400 hover:text-[#004080] hover:bg-[#e8f0f8] rounded-lg cursor-pointer transition-colors"><Pencil className="w-4 h-4" /></button>
                         {rental.status === "ACTIVO" && (
                           <button onClick={() => changeStatus(rental, "cancel")} aria-label={`Anular el alquiler de ${rental.clientName}`} title="Anular" className="p-2 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg cursor-pointer transition-colors"><Ban className="w-4 h-4" /></button>
                         )}
@@ -1062,6 +1209,12 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
                   <div className="flex justify-between text-sm text-slate-600"><span>Subtotal productos</span><span>{formatPYG(formTotal.itemsSubtotal)}</span></div>
                   <div className="flex justify-between text-sm text-slate-600"><span>Envío</span><span>{formTotal.shipping > 0 ? formatPYG(formTotal.shipping) : "—"}</span></div>
                   <div className="flex justify-between text-base font-bold text-[#004080] pt-1 border-t border-[#004080]/15"><span>Total</span><span>{formatPYG(formTotal.total)}</span></div>
+                  <div className="pt-3">
+                    <label htmlFor="rental-deposit-gs" className="block text-sm font-medium text-slate-700 mb-1">
+                      Seña pagada <span className="font-normal text-slate-400">(opcional)</span>
+                    </label>
+                    <DepositFields idPrefix="rental-deposit" total={formTotal.total} value={rentalForm.deposit} onChange={(deposit) => setRentalForm({ ...rentalForm, deposit })} />
+                  </div>
                 </div>
               </form>
             </div>
@@ -1094,6 +1247,36 @@ export default function RentalsTab({ rentals, products, cities, shippingSettings
               )}
             </div>
           </div>
+        </div>,
+        document.body
+      )}
+
+      {confirmingQuote && createPortal(
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm" onKeyDown={(e) => { if (e.key === "Escape") closeConfirmQuote(); }}>
+          <form onSubmit={submitConfirmQuote} role="dialog" aria-modal="true" aria-labelledby="confirm-quote-title" className="bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50/80">
+              <h3 id="confirm-quote-title" className="text-lg font-bold text-slate-900 flex items-center"><BadgeCheck className="w-5 h-5 mr-2 text-emerald-600" /> Confirmar presupuesto</h3>
+              <button type="button" onClick={closeConfirmQuote} aria-label="Cerrar" className="text-slate-400 hover:text-slate-700 p-1 rounded-full cursor-pointer"><X className="w-6 h-6" /></button>
+            </div>
+            <div className="p-6 space-y-4">
+              <p className="text-sm text-slate-600">
+                <b className="text-slate-900">{confirmingQuote.clientName}</b> aceptó el presupuesto: pasa a <b>Alquileres</b> y reserva el stock del {formatFechaCalendario(confirmingQuote.eventDate)} al {formatFechaCalendario(confirmingQuote.returnDate)} (se comprueba que siga libre).
+              </p>
+              <div className="flex justify-between text-base font-bold text-[#004080] bg-[#e8f0f8] px-4 py-2.5 rounded-xl"><span>Total</span><span>{formatPYG(Number(confirmingQuote.totalPrice))}</span></div>
+              <div>
+                <label htmlFor="confirm-deposit-gs" className="block text-sm font-medium text-slate-700 mb-1">
+                  Seña que pagó <span className="font-normal text-slate-400">(opcional, se puede cargar después)</span>
+                </label>
+                <DepositFields idPrefix="confirm-deposit" total={Number(confirmingQuote.totalPrice) || 0} value={confirmDeposit} onChange={setConfirmDeposit} />
+              </div>
+            </div>
+            <div className="px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:py-4 border-t border-slate-100 flex flex-col-reverse sm:flex-row sm:justify-end gap-2 sm:gap-3 bg-slate-50/80">
+              <button type="button" onClick={closeConfirmQuote} disabled={isConfirming} className="px-5 py-2.5 text-slate-600 font-medium hover:bg-slate-200 rounded-xl cursor-pointer disabled:opacity-60">Cancelar</button>
+              <button type="submit" disabled={isConfirming} className="px-6 py-2.5 min-h-12 sm:min-h-0 justify-center bg-emerald-600 text-white font-bold rounded-xl hover:bg-emerald-700 shadow-md flex items-center cursor-pointer disabled:opacity-60">
+                <BadgeCheck className="w-4 h-4 mr-2" /> {isConfirming ? "Confirmando..." : "Confirmar y reservar stock"}
+              </button>
+            </div>
+          </form>
         </div>,
         document.body
       )}

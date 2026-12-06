@@ -13,7 +13,8 @@ const PHASE_LABEL: Record<string, string> = {
   PRESUPUESTO: "Presupuesto", RESERVADO: "Reservado", EN_USO: "En uso", ATRASADO: "Atrasado", DEVUELTO: "Devuelto", CANCELADO: "Anulado",
 };
 
-export type SearchPick = { kind: "rental"; term: string } | { kind: "product"; term: string };
+// quote: es un presupuesto sin confirmar (se abre en Presupuestos, no en Alquileres).
+export type SearchPick = { kind: "rental"; term: string; quote: boolean } | { kind: "product"; term: string };
 
 function GlobalSearch({ rentals, products, onPick }: { rentals: Rental[]; products: Product[]; onPick: (p: SearchPick) => void }) {
   const [term, setTerm] = useState("");
@@ -70,7 +71,7 @@ function GlobalSearch({ rentals, products, onPick }: { rentals: Rental[]; produc
             <div className="py-1.5">
               <p className="px-4 pt-1.5 pb-1 text-[11px] font-bold uppercase tracking-wider text-slate-500">Alquileres</p>
               {results.rentals.map((r) => (
-                <button key={r.id} type="button" onClick={() => pick({ kind: "rental", term: r.clientName })}
+                <button key={r.id} type="button" onClick={() => pick({ kind: "rental", term: r.clientName, quote: r.status === "PRESUPUESTO" })}
                   className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-slate-50 focus:bg-slate-50 outline-none cursor-pointer">
                   <ClipboardList className="w-4.5 h-4.5 text-[#004080] shrink-0" strokeWidth={1.5} aria-hidden="true" />
                   <span className="flex-1 min-w-0">

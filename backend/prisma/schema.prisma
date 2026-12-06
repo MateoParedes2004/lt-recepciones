@@ -95,6 +95,9 @@ model Rental {
   // cambia el costo de envío de esa ciudad en Zonas de Entrega, los
   // alquileres ya cargados NO se recalculan solos.
   shippingPrice Float  @default(0)
+  // Seña que ya pagó el cliente, en Guaraníes (null = no se registró). El panel
+  // muestra qué porcentaje del total representa; nunca puede superar el total.
+  depositAmount Float?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 

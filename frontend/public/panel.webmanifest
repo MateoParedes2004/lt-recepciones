@@ -39,7 +39,7 @@
       "name": "Nuevo presupuesto",
       "short_name": "Presupuesto",
       "description": "Cargar los productos que pidió un cliente y mandarle el PDF",
-      "url": "/admin?seccion=alquileres&nuevo=1",
+      "url": "/admin?seccion=presupuestos&nuevo=1",
       "icons": [
         {
           "src": "/panel-icon-192.png",

@@ -79,6 +79,14 @@ export class CreateRentalDto {
   @Max(1_000_000_000)
   shippingPrice?: number;
 
+  // Seña que ya pagó el cliente, en Guaraníes enteros. null = quitarla (al
+  // editar). El servidor comprueba que no supere el total del alquiler.
+  @IsOptional()
+  @IsInt({ message: 'La seña tiene que ser un monto en guaraníes, sin decimales.' })
+  @Min(0, { message: 'La seña no puede ser negativa.' })
+  @Max(1_000_000_000)
+  depositAmount?: number | null;
+
   // Lugar exacto de entrega (ver el schema). Latitud y longitud van juntas;
   // null = quitar la ubicación al editar. Los km se calculan con
   // POST /routing/locate y se guardan tal cual (como shippingPrice).
