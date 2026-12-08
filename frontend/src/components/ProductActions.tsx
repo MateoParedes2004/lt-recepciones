@@ -114,7 +114,11 @@ export default function ProductActions({ product }: { product: Product }) {
   return (
     <>
       {/* 👇 NUEVO: TARJETITA ROJA ANIMADA DE INSUFICIENCIA DE STOCK */}
-      <div 
+      {/* Mientras está colapsada no es contenido de la página: aria-hidden evita que un lector de pantalla
+          la lea siempre y data-nosnippet que Google la tome como texto/fragmento de la ficha. */}
+      <div
+        aria-hidden={!stockError}
+        data-nosnippet
         className={`transition-all duration-300 overflow-hidden ${
           stockError ? "max-h-24 opacity-100 mt-4 mb-2" : "max-h-0 opacity-0 m-0"
         }`}
