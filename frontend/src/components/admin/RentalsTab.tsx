@@ -32,7 +32,12 @@ const toInputDate = (iso: string) => new Date(iso).toISOString().slice(0, 10);
 // unitPrice/shippingPrice son editables a mano: la cotización real suele diferir
 // del catálogo (descuentos, recargos, distancia, acuerdos puntuales).
 // color: solo para manteles y servilletas (opcional; "" = sin elegir).
-interface RentalFormItem { productId: string; quantity: number | string; unitPrice: number | string; color: string }
+// ext*: unidades que se traen de OTRA empresa (cantidad, a quién, teléfono, costo total en Gs., nota). Todo "" = todas son nuestras.
+interface RentalFormItem { productId: string; quantity: number | string; unitPrice: number | string; color: string; extQty: number | string; extSupplier: string; extPhone: string; extCost: string; extNote: string }
+const NO_EXTERNAL = { extQty: "", extSupplier: "", extPhone: "", extCost: "", extNote: "" } as const;
+// Cuántas unidades del renglón son de otra empresa (nunca más que las pedidas ni negativas).
+const externalOf = (item: Pick<RentalFormItem, "quantity" | "extQty">) => Math.max(0, Math.min(Math.floor(Number(item.extQty) || 0), Number(item.quantity) || 0));
+const hasExternalText = (item: RentalFormItem) => !!(item.extSupplier.trim() || item.extPhone.trim() || item.extCost.trim() || item.extNote.trim());
 // Ubicación exacta de entrega ya leída por el servidor (POST /routing/locate).
 // method/durationMinutes/provider/warning solo existen recién calculada; al
 // editar un alquiler guardado se conocen el punto y los km.
@@ -42,7 +47,7 @@ interface DeliveryPoint { lat: number; lng: number; km: number | null; method?: 
 // deposit: seña pagada en Gs. como texto del <input> ("" = sin registrar).
 interface RentalForm { clientName: string; clientPhone: string; cityId: string; shippingPrice: number | string; deposit: string; eventDate: string; returnDate: string; items: RentalFormItem[]; deliveryInput: string; deliveryAddress: string; delivery: DeliveryPoint | null; deliveryFrom: string; deliveryTo: string; pickupFrom: string; pickupTo: string }
 
-const EMPTY_FORM: RentalForm = { clientName: "", clientPhone: "", cityId: "", shippingPrice: "", deposit: "", eventDate: "", returnDate: "", items: [{ productId: "", quantity: 1, unitPrice: "", color: "" }], deliveryInput: "", deliveryAddress: "", delivery: null, deliveryFrom: "", deliveryTo: "", pickupFrom: "", pickupTo: "" };
+const EMPTY_FORM: RentalForm = { clientName: "", clientPhone: "", cityId: "", shippingPrice: "", deposit: "", eventDate: "", returnDate: "", items: [{ productId: "", quantity: 1, unitPrice: "", color: "", ...NO_EXTERNAL }], deliveryInput: "", deliveryAddress: "", delivery: null, deliveryFrom: "", deliveryTo: "", pickupFrom: "", pickupTo: "" };
 
 // La ubicación guardada de un alquiler, como la espera el formulario.
 const deliveryFormFields = (r: Rental): Pick<RentalForm, "deliveryInput" | "deliveryAddress" | "delivery" | "deliveryFrom" | "deliveryTo" | "pickupFrom" | "pickupTo"> => {
@@ -181,6 +186,36 @@ function DepositInfo({ rental }: { rental: Rental }) {
   );
 }
 
+type Shortage = { productId: number; name: string; needed: number; free: number };
+
+/** Reparte lo que falta de cada producto entre sus renglones, marcándolo como "de otra empresa" (lo ajusta el usuario después). */
+function withShortage(items: RentalFormItem[], shortages?: Shortage[]): RentalFormItem[] {
+  if (!shortages?.length) return items;
+  const left = new Map(shortages.map((s) => [s.productId, s.needed - s.free]));
+  return items.map((it) => {
+    const missing = left.get(parseInt(it.productId)) ?? 0;
+    const take = Math.min(missing, (Number(it.quantity) || 0) - externalOf(it));
+    if (take <= 0) return it;
+    left.set(parseInt(it.productId), missing - take);
+    return { ...it, extQty: externalOf(it) + take };
+  });
+}
+
+/** En la lista: lo que se les pagó a otras empresas por las unidades traídas de afuera (o aviso de que falta cargarlo). */
+function ExternalInfo({ rental }: { rental: Rental }) {
+  const lines = (rental.items ?? []).filter((i) => (i.externalQuantity ?? 0) > 0);
+  if (lines.length === 0) return null;
+  const withCost = lines.filter((i) => i.externalCost != null);
+  const total = withCost.reduce((sum, i) => sum + (i.externalCost ?? 0), 0);
+  const missing = lines.length - withCost.length;
+  return (
+    <div className={`mt-1.5 w-36 text-[11px] leading-snug ${rental.status === "CANCELADO" ? "opacity-60" : ""}`}>
+      {withCost.length > 0 && <p className="font-bold text-amber-800">A otras empresas: {formatPYG(Math.round(total))}</p>}
+      {missing > 0 && <p className="font-normal text-amber-700">Falta cargar el costo{lines.length > 1 ? ` de ${missing}` : ""}</p>}
+    </div>
+  );
+}
+
 // initialSearch / initialView / startWithNewForm: el panel abre la pestaña ya
 // filtrada por un cliente (buscador de arriba), en el calendario (menú
 // "Calendario") o con el formulario de alquiler nuevo (botón "Nuevo alquiler").
@@ -239,6 +274,8 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
   const [confirmingQuote, setConfirmingQuote] = useState<Rental | null>(null);
   const [confirmDeposit, setConfirmDeposit] = useState("");
   const [isConfirming, setIsConfirming] = useState(false);
+  // Productos de los que faltan unidades PROPIAS para confirmar ese presupuesto (se calcula al abrir la ventana).
+  const [confirmShort, setConfirmShort] = useState<{ rentalId: number; items: Shortage[] } | null>(null);
 
   const phaseOf = (r: Rental): RentalPhase => r.phase ?? (r.status === "ACTIVO" ? "EN_USO" : r.status);
   const counts = useMemo(() => {
@@ -303,7 +340,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
   }, [isRentalModalOpen, scheduleLocked, eventDate, returnDate, editingId]);
 
   const openNewRental = () => { setEditingId(null); setConvertingIntentId(null); setRentalForm(EMPTY_FORM); setAvailability(null); setLocateError(null); setIsRentalModalOpen(true); };
-  const openEditRental = (r: Rental) => {
+  const openEditRental = (r: Rental, shortages?: Shortage[]) => {
     setEditingId(r.id);
     setConvertingIntentId(null);
     setAvailability(null);
@@ -315,7 +352,8 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
       deposit: depositText(r.depositAmount),
       eventDate: toInputDate(r.eventDate),
       returnDate: toInputDate(r.returnDate),
-      items: r.items.map((i) => ({ productId: String(i.productId), quantity: i.quantity, unitPrice: i.unitPrice ?? i.product?.pricePerDay ?? 0, color: i.color ?? "" })),
+      items: withShortage(r.items.map((i) => ({ productId: String(i.productId), quantity: i.quantity, unitPrice: i.unitPrice ?? i.product?.pricePerDay ?? 0, color: i.color ?? "",
+        extQty: i.externalQuantity ? i.externalQuantity : "", extSupplier: i.externalSupplier ?? "", extPhone: i.externalPhone ?? "", extCost: i.externalCost != null ? String(i.externalCost) : "", extNote: i.externalNote ?? "" })), shortages),
       ...deliveryFormFields(r),
     });
     // Los km de la ubicación exacta, si la tiene, valen más que los de la ciudad.
@@ -336,7 +374,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
     const dropped = intent.items.filter((i) => !products.some((p) => p.id === i.productId));
     const items = intent.items
       .filter((i) => products.some((p) => p.id === i.productId))
-      .map((i) => ({ productId: String(i.productId), quantity: i.quantity, unitPrice: products.find((p) => p.id === i.productId)?.pricePerDay ?? 0, color: i.color ?? "" }));
+      .map((i) => ({ productId: String(i.productId), quantity: i.quantity, unitPrice: products.find((p) => p.id === i.productId)?.pricePerDay ?? 0, color: i.color ?? "", ...NO_EXTERNAL }));
     // El pedido pudo haber pedido un producto que después se dio de baja o se
     // borró: en vez de precargar menos ítems de los que el cliente pidió sin
     // decir nada, avisa cuáles quedaron afuera para que se agreguen a mano.
@@ -351,7 +389,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
       deposit: "",
       eventDate: intent.eventDate ? toInputDate(intent.eventDate) : "",
       returnDate: intent.returnDate ? toInputDate(intent.returnDate) : "",
-      items: items.length > 0 ? items : [{ productId: "", quantity: 1, unitPrice: "", color: "" }],
+      items: items.length > 0 ? items : [{ productId: "", quantity: 1, unitPrice: "", color: "", ...NO_EXTERNAL }],
       deliveryInput: "",
       deliveryAddress: "",
       delivery: null,
@@ -388,11 +426,21 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
     [editingRental, productOptions],
   );
 
-  const addRentalItem = () => { setRentalForm({ ...rentalForm, items: [...rentalForm.items, { productId: "", quantity: 1, unitPrice: "", color: "" }] }); };
+  const addRentalItem = () => { setRentalForm({ ...rentalForm, items: [...rentalForm.items, { productId: "", quantity: 1, unitPrice: "", color: "", ...NO_EXTERNAL }] }); };
   const removeRentalItem = (index: number) => { const newItems = rentalForm.items.filter((_, i) => i !== index); setRentalForm({ ...rentalForm, items: newItems }); };
-  const updateRentalItem = (index: number, field: "quantity" | "unitPrice" | "color", value: string | number) => {
+  const updateRentalItem = (index: number, field: "quantity" | "unitPrice" | "color" | "extQty" | "extSupplier" | "extPhone" | "extCost" | "extNote", value: string | number) => {
     const newItems = rentalForm.items.map((item, i) => (i === index ? { ...item, [field]: value } : item));
     setRentalForm({ ...rentalForm, items: newItems });
+  };
+  // Marca `extra` unidades más de este renglón como traídas de otra empresa (nunca más que las pedidas).
+  const coverWithExternal = (index: number, extra: number) => {
+    setRentalForm((prev) => ({
+      ...prev,
+      items: prev.items.map((it, i) => (i === index ? { ...it, extQty: Math.max(1, Math.min(Number(it.quantity) || 1, externalOf(it) + extra)) } : it)),
+    }));
+  };
+  const clearExternal = (index: number) => {
+    setRentalForm((prev) => ({ ...prev, items: prev.items.map((it, i) => (i === index ? { ...it, ...NO_EXTERNAL } : it)) }));
   };
   // Cambiar el producto de un renglón actualiza productId Y precarga su
   // precio por defecto a la vez (en un solo setState, para no pisarse con
@@ -466,13 +514,14 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
   const calcKmValue = calcKm.trim() === "" ? NaN : Number(calcKm);
   const calcQuote = shippingSettings && Number.isFinite(calcKmValue) && calcKmValue >= 0 ? quoteShipping(calcKmValue, shippingSettings) : null;
 
-  // Cantidad pedida por producto (si el mismo producto está en dos filas se suman).
+  // Unidades NUESTRAS pedidas por producto (si el mismo producto está en dos filas se suman).
+  // Las que se traen de otra empresa no ocupan nuestro stock, así que no cuentan.
   const requestedByProduct = useMemo(() => {
     const m = new Map<number, number>();
     for (const item of rentalForm.items) {
       if (!item.productId) continue;
       const id = parseInt(item.productId);
-      m.set(id, (m.get(id) ?? 0) + (Number(item.quantity) || 0));
+      m.set(id, (m.get(id) ?? 0) + (Number(item.quantity) || 0) - externalOf(item));
     }
     return m;
   }, [rentalForm.items]);
@@ -545,6 +594,18 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
         toast.error("La fecha de devolución no puede ser anterior a la fecha del evento.");
         return;
       }
+      // Unidades de otra empresa: se avisa cada incoherencia en vez de descartar datos en silencio.
+      for (const item of rentalForm.items) {
+        const name = productOptions.find((p) => p.id === parseInt(item.productId))?.name ?? "un producto";
+        const raw = String(item.extQty).trim();
+        const ext = raw === "" ? 0 : Number(raw);
+        if (!Number.isInteger(ext) || ext < 0) { toast.error(`"${name}": las unidades de otra empresa tienen que ser un número entero (o 0).`); return; }
+        if (ext > (Number(item.quantity) || 0)) { toast.error(`"${name}": no podés traer ${ext} de otra empresa si el pedido es de ${Number(item.quantity) || 0}.`); return; }
+        if (ext === 0 && hasExternalText(item)) { toast.error(`"${name}": cargaste datos de otra empresa pero 0 unidades. Indicá cuántas son o quitá esos datos.`); return; }
+        if (ext > 0 && !item.extSupplier.trim()) { toast.error(`"${name}": indicá la empresa o el dueño a quien le alquilás las ${ext} unidades.`); return; }
+        const cost = item.extCost.trim();
+        if (cost !== "" && (!Number.isInteger(Number(cost)) || Number(cost) < 0)) { toast.error(`"${name}": el costo de las unidades de otra empresa tiene que ser un monto en guaraníes, sin decimales.`); return; }
+      }
 
       // Aviso rápido con la disponibilidad ya calculada para esas fechas; la
       // decisión final la toma el servidor de forma atómica al guardar.
@@ -604,6 +665,15 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
           // escrito acá siempre es de uno de ellos; si el servidor no lo considera así, responde
           // con un error claro en vez de descartarlo en silencio.
           ...(item.color.trim() ? { color: item.color.trim() } : {}),
+          // Igual que el color: sin unidades de otra empresa, estos campos ni se mandan (un servidor
+          // viejo, que no los conoce, sigue aceptando todos los alquileres que no los usan).
+          ...(externalOf(item) > 0 ? {
+            externalQuantity: externalOf(item),
+            externalSupplier: item.extSupplier.trim(),
+            ...(item.extPhone.trim() ? { externalPhone: item.extPhone.trim() } : {}),
+            ...(item.extCost.trim() ? { externalCost: Math.round(Number(item.extCost)) } : {}),
+            ...(item.extNote.trim() ? { externalNote: item.extNote.trim() } : {}),
+          } : {}),
         })),
       };
       // Si viene de "Convertir en alquiler" de un pedido por WhatsApp, enlaza
@@ -661,12 +731,47 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
   };
 
   // Confirmar un presupuesto: ventana propia para registrar la seña que pagó el cliente.
-  const openConfirmQuote = (r: Rental) => { setConfirmingQuote(r); setConfirmDeposit(depositText(r.depositAmount)); };
-  const closeConfirmQuote = () => { if (!isConfirming) { setConfirmingQuote(null); setConfirmDeposit(""); } };
+  const openConfirmQuote = (r: Rental) => {
+    setConfirmingQuote(r);
+    setConfirmDeposit(depositText(r.depositAmount));
+    setConfirmShort(null);
+    void checkShortage(r);
+  };
+  // Mira antes de confirmar si alcanzan las unidades PROPIAS (las traídas de otra empresa no cuentan):
+  // si faltan, la ventana lo explica y ofrece completarlas con otra empresa, en vez de un error al final.
+  const checkShortage = async (r: Rental) => {
+    try {
+      const res = await apiFetch(`/rentals/availability?from=${toInputDate(r.eventDate)}&to=${toInputDate(r.returnDate)}&excludeRentalId=${r.id}`);
+      if (!res.ok) return; // sin dato: el servidor igual lo comprueba al confirmar
+      const data: { products: { id: number; available: number }[] } = await res.json();
+      const free = new Map(data.products.map((p) => [p.id, p.available]));
+      const needed = new Map<number, number>();
+      for (const it of r.items) needed.set(it.productId, (needed.get(it.productId) ?? 0) + it.quantity - (it.externalQuantity ?? 0));
+      const items: Shortage[] = [];
+      for (const [productId, n] of needed) {
+        const f = free.get(productId);
+        if (f !== undefined && n > f) items.push({ productId, name: r.items.find((i) => i.productId === productId)?.product?.name ?? "Producto", needed: n, free: f });
+      }
+      setConfirmShort({ rentalId: r.id, items });
+    } catch { /* sin conexión: el servidor igual lo comprueba al confirmar */ }
+  };
+  const confirmShortages = confirmingQuote && confirmShort?.rentalId === confirmingQuote.id ? confirmShort.items : [];
+  // Cierra la ventana y abre el presupuesto con lo que falta ya marcado como "de otra empresa".
+  const completeWithExternal = () => {
+    const quote = confirmingQuote;
+    if (!quote || confirmShortages.length === 0) return;
+    const shortages = confirmShortages;
+    setConfirmingQuote(null);
+    setConfirmDeposit("");
+    openEditRental(quote, shortages);
+    toast.info(`Marcamos ${shortages.reduce((n, s) => n + (s.needed - s.free), 0)} unidades como "de otra empresa". Completá a quién se las alquilás y el costo, guardá y después confirmá el presupuesto.`);
+  };
+  const closeConfirmQuote = () => { if (!isConfirming) { setConfirmingQuote(null); setConfirmDeposit(""); setConfirmShort(null); } };
   const submitConfirmQuote = async (e: React.FormEvent) => {
     e.preventDefault();
     const r = confirmingQuote;
     if (!r || isConfirming) return;
+    if (confirmShortages.length > 0) { toast.error("Faltan unidades propias para esas fechas: completalas con otra empresa o cambiá el presupuesto."); return; }
     const total = Number(r.totalPrice) || 0;
     const deposit = depositValue(confirmDeposit);
     if (deposit !== null && !(deposit >= 0)) { toast.error("La seña tiene que ser un monto en guaraníes (o dejala vacía)."); return; }
@@ -682,6 +787,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
       if (res.ok) {
         setConfirmingQuote(null);
         setConfirmDeposit("");
+        setConfirmShort(null);
         fetchData();
         toast.success("Presupuesto confirmado: pasó a Alquileres y el stock quedó reservado.");
       } else {
@@ -853,9 +959,17 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                   <td className="px-6 py-4">
                     <ul className="text-sm text-slate-600 space-y-1">
                       {rental.items.map((item, i) => (
-                        <li key={i} className="flex items-center gap-2">
+                        <li key={i} className="flex items-center gap-2 flex-wrap">
                           <span className="font-bold text-[#004080] bg-[#e8f0f8] px-1.5 rounded">{item.quantity}x</span>
                           <span className="truncate w-40 block" title={describeWithColor(item.product?.name || 'Producto borrado', item.color)}>{describeWithColor(item.product?.name || 'Producto borrado', item.color)}</span>
+                          {(item.externalQuantity ?? 0) > 0 && (
+                            <span
+                              title={`${item.externalQuantity} de las ${item.quantity} son de ${item.externalSupplier ?? "otra empresa"}${item.externalPhone ? ` (${item.externalPhone})` : ""}${item.externalCost != null ? ` · costo ${formatPYG(item.externalCost)}` : " · costo sin cargar"}${item.externalNote ? ` · ${item.externalNote}` : ""}`}
+                              className="text-[11px] font-bold text-amber-800 bg-amber-100 border border-amber-200 px-1.5 py-0.5 rounded max-w-40 truncate"
+                            >
+                              {item.externalQuantity} de {item.externalSupplier ?? "otra empresa"}
+                            </span>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -863,6 +977,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                   <td className="px-6 py-4">
                     <p className={`font-bold ${rental.status === "CANCELADO" ? "text-slate-400 line-through" : "text-slate-900"}`}>{formatPYG(Number(rental.totalPrice))}</p>
                     <DepositInfo rental={rental} />
+                    <ExternalInfo rental={rental} />
                   </td>
                   <td className="px-6 py-4">
                     <PhaseBadge rental={rental} />
@@ -1099,13 +1214,14 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                       const priceIsZero = productId !== null && !scheduleLocked && (Number(item.unitPrice) || 0) === 0;
                       const comboOptions: ComboboxOption[] = productOptions.map((p) => {
                         const optFree = availability ? availability[p.id] : undefined;
-                        const unavailable = availability ? (optFree ?? 0) <= 0 : p.totalStock === 0;
+                        // Un producto sin unidades libres se puede elegir igual: el aviso de la línea
+                        // ofrece traer las que faltan de otra empresa (antes quedaba bloqueado).
                         return {
                           id: p.id,
                           searchText: p.name,
                           label: `${p.name}${p.archived ? " (dado de baja)" : ""}`,
                           meta: `${formatPYG(p.pricePerDay)} · ${availability ? `Libres: ${optFree ?? 0}` : `Stock total: ${p.totalStock}`}`,
-                          disabled: unavailable && String(p.id) !== item.productId,
+                          disabled: false,
                         };
                       });
                       return (
@@ -1162,13 +1278,63 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                               />
                             </label>
                           )}
+                          {/* Unidades que se traen de OTRA empresa para completar el pedido: no ocupan nuestro stock y su costo queda como gasto. */}
+                          {productId !== null && (() => {
+                            const qty = Number(item.quantity) || 0;
+                            const ext = externalOf(item);
+                            const showExternal = ext > 0 || String(item.extQty).trim() !== "" || hasExternalText(item);
+                            if (!showExternal) {
+                              return scheduleLocked ? null : (
+                                <button type="button" onClick={() => coverWithExternal(index, over ? Math.max(1, requested - (free ?? 0)) : 1)} className="mt-2 text-xs font-bold text-[#004080] hover:text-[#00294f] underline cursor-pointer">
+                                  + Traer unidades de otra empresa
+                                </button>
+                              );
+                            }
+                            const rawExt = Number(item.extQty) || 0;
+                            const input = "w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-sm text-slate-900 bg-white placeholder:text-slate-400 focus:ring-2 focus:ring-amber-300 outline-none disabled:bg-slate-100 disabled:text-slate-500";
+                            return (
+                              <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="text-xs font-bold text-amber-900">Unidades de otra empresa</p>
+                                  {!scheduleLocked && <button type="button" onClick={() => clearExternal(index)} className="text-xs font-bold text-amber-800 hover:text-red-700 underline cursor-pointer">Quitar</button>}
+                                </div>
+                                <p className="mt-0.5 text-xs text-amber-900">
+                                  Nuestras: <b>{Math.max(0, qty - ext)}</b> · De otra empresa: <b>{ext}</b>. Las de otra empresa no ocupan nuestro stock y su costo cuenta como gasto en las estadísticas.
+                                </p>
+                                {rawExt > qty && <p role="alert" className="mt-1 text-xs font-medium text-red-600">No podés traer más unidades ({rawExt}) que las pedidas ({qty}).</p>}
+                                <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <label className="text-xs font-medium text-slate-600">Cuántas son de otra empresa
+                                    <input type="number" min="1" max={qty || undefined} step="1" inputMode="numeric" disabled={scheduleLocked} value={item.extQty} onChange={(e) => updateRentalItem(index, "extQty", e.target.value)} className={`mt-0.5 ${input}`} />
+                                  </label>
+                                  <label className="text-xs font-medium text-slate-600">Empresa o dueño
+                                    <input type="text" maxLength={100} disabled={scheduleLocked} value={item.extSupplier} onChange={(e) => updateRentalItem(index, "extSupplier", e.target.value)} placeholder="Ej. Eventos Paraguay" className={`mt-0.5 ${input}`} />
+                                  </label>
+                                  <label className="text-xs font-medium text-slate-600">Teléfono <span className="font-normal text-slate-400">(opcional)</span>
+                                    <input type="text" maxLength={40} disabled={scheduleLocked} value={item.extPhone} onChange={(e) => updateRentalItem(index, "extPhone", e.target.value)} placeholder="09XX XXX XXX" className={`mt-0.5 ${input}`} />
+                                  </label>
+                                  <label className="text-xs font-medium text-slate-600">Costo total pagado <span className="font-normal text-slate-400">(opcional, Gs.)</span>
+                                    <input type="number" min="0" step="1" inputMode="numeric" disabled={scheduleLocked} value={item.extCost} onChange={(e) => updateRentalItem(index, "extCost", e.target.value)} placeholder="Se puede cargar después" className={`mt-0.5 ${input}`} />
+                                  </label>
+                                  <label className="text-xs font-medium text-slate-600 sm:col-span-2">Nota <span className="font-normal text-slate-400">(opcional)</span>
+                                    <input type="text" maxLength={300} disabled={scheduleLocked} value={item.extNote} onChange={(e) => updateRentalItem(index, "extNote", e.target.value)} placeholder="Ej. las retiramos el viernes en su depósito" className={`mt-0.5 ${input}`} />
+                                  </label>
+                                </div>
+                                {Number(item.extCost) > 0 && ext > 0 && <p className="mt-1.5 text-xs text-amber-900">≈ {formatPYG(Math.round(Number(item.extCost) / ext))} por unidad.</p>}
+                              </div>
+                            );
+                          })()}
                           {over && productId !== null && (() => {
                             const holdersOpen = holdersFor?.productId === productId && holdersFor.eventDate === eventDate && holdersFor.returnDate === returnDate;
                             return (
                             <div className="mt-2">
                               <p role="alert" className="text-xs font-medium text-red-600">
-                                En esas fechas solo hay {free} libres y estás pidiendo {requested}.
+                                En esas fechas solo hay {free} libres y estás pidiendo {requested} de las nuestras.
                               </p>
+                              {!scheduleLocked && (
+                                <button type="button" onClick={() => coverWithExternal(index, requested - (free ?? 0))} className="mt-1.5 text-xs font-bold text-[#004080] bg-[#e8f0f8] hover:bg-[#d5e4f2] px-2.5 py-1.5 rounded-lg cursor-pointer">
+                                  Traer {requested - (free ?? 0)} de otra empresa
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => toggleHolders(productId)}
@@ -1263,6 +1429,18 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                 <b className="text-slate-900">{confirmingQuote.clientName}</b> aceptó el presupuesto: pasa a <b>Alquileres</b> y reserva el stock del {formatFechaCalendario(confirmingQuote.eventDate)} al {formatFechaCalendario(confirmingQuote.returnDate)} (se comprueba que siga libre).
               </p>
               <div className="flex justify-between text-base font-bold text-[#004080] bg-[#e8f0f8] px-4 py-2.5 rounded-xl"><span>Total</span><span>{formatPYG(Number(confirmingQuote.totalPrice))}</span></div>
+              {confirmShortages.length > 0 && (
+                <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-900">
+                  <p className="text-sm font-bold">No alcanza el stock propio para esas fechas</p>
+                  <ul className="mt-1 space-y-0.5 text-xs">
+                    {confirmShortages.map((sh) => (
+                      <li key={sh.productId}><b>{sh.name}</b>: pedís {sh.needed} nuestras y hay {sh.free} libres (faltan {sh.needed - sh.free}).</li>
+                    ))}
+                  </ul>
+                  <p className="mt-1.5 text-xs">Si las vas a alquilar a otra empresa, anotalas en el presupuesto: no ocupan nuestro stock y su costo queda como gasto.</p>
+                  <button type="button" onClick={completeWithExternal} className="mt-2 text-sm font-bold text-white bg-[#004080] hover:bg-[#00294f] px-3 py-2 rounded-lg cursor-pointer">Completar con otra empresa</button>
+                </div>
+              )}
               <div>
                 <label htmlFor="confirm-deposit-gs" className="block text-sm font-medium text-slate-700 mb-1">
                   Seña que pagó <span className="font-normal text-slate-400">(opcional, se puede cargar después)</span>
@@ -1272,7 +1450,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
             </div>
             <div className="px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:py-4 border-t border-slate-100 flex flex-col-reverse sm:flex-row sm:justify-end gap-2 sm:gap-3 bg-slate-50/80">
               <button type="button" onClick={closeConfirmQuote} disabled={isConfirming} className="px-5 py-2.5 text-slate-600 font-medium hover:bg-slate-200 rounded-xl cursor-pointer disabled:opacity-60">Cancelar</button>
-              <button type="submit" disabled={isConfirming} className="px-6 py-2.5 min-h-12 sm:min-h-0 justify-center bg-emerald-600 text-white font-bold rounded-xl hover:bg-emerald-700 shadow-md flex items-center cursor-pointer disabled:opacity-60">
+              <button type="submit" disabled={isConfirming || confirmShortages.length > 0} title={confirmShortages.length > 0 ? "Faltan unidades propias: completalas con otra empresa primero" : undefined} className="px-6 py-2.5 min-h-12 sm:min-h-0 justify-center bg-emerald-600 text-white font-bold rounded-xl hover:bg-emerald-700 shadow-md flex items-center cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed">
                 <BadgeCheck className="w-4 h-4 mr-2" /> {isConfirming ? "Confirmando..." : "Confirmar y reservar stock"}
               </button>
             </div>

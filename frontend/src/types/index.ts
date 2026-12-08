@@ -73,6 +73,13 @@ export interface RentalItem {
   unitPrice?: number | null;
   /** Color elegido por el cliente (solo manteles y servilletas; null = sin elegir). */
   color?: string | null;
+  /** Unidades de este renglón que se traen de OTRA empresa (no ocupan nuestro stock). 0/ausente = todas nuestras. */
+  externalQuantity?: number;
+  externalSupplier?: string | null;
+  externalPhone?: string | null;
+  /** Lo pagado EN TOTAL por esas unidades, en Gs. (null = todavía sin cargar). */
+  externalCost?: number | null;
+  externalNote?: string | null;
   rentalId: number;
   productId: number;
   product?: Product;

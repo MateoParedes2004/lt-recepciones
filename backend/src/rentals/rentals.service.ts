@@ -26,7 +26,7 @@ const RENTAL_INCLUDE = {
   createdBy: { select: { name: true } },
 } satisfies Prisma.RentalInclude;
 
-type RentalItemInput = { productId: number; quantity: number };
+type RentalItemInput = { productId: number; quantity: number; externalQuantity?: number | null };
 const WINDOW_KEYS = ['deliveryWindowFrom', 'deliveryWindowTo', 'pickupWindowFrom', 'pickupWindowTo'] as const;
 type WindowKey = (typeof WINDOW_KEYS)[number];
 type DeliveryInput = Pick<CreateRentalDto, 'deliveryLat' | 'deliveryLng' | 'deliveryAddress' | 'deliveryUrl' | 'deliveryKm' | WindowKey>;
@@ -136,13 +136,68 @@ export class RentalsService {
     }
   }
 
-  /** Suma las cantidades por producto: el mismo producto en dos líneas se valida como uno solo. */
+  /**
+   * Suma por producto las unidades NUESTRAS (el mismo producto en dos líneas se
+   * valida como uno solo). Las que se traen de otra empresa no ocupan nuestro
+   * inventario, así que no cuentan para el stock.
+   */
   private aggregate(items: RentalItemInput[]): Map<number, number> {
     const byProduct = new Map<number, number>();
     for (const item of items) {
-      byProduct.set(item.productId, (byProduct.get(item.productId) ?? 0) + item.quantity);
+      const own = Math.max(0, item.quantity - (item.externalQuantity ?? 0));
+      byProduct.set(item.productId, (byProduct.get(item.productId) ?? 0) + own);
     }
     return byProduct;
+  }
+
+  /**
+   * Reglas de las unidades que se traen de otra empresa. Se rechazan las
+   * combinaciones incoherentes en vez de descartarlas en silencio: un dato
+   * de proveedor sin unidades, o unidades sin saber de quién son, dejaría las
+   * estadísticas de gastos con números que no cierran.
+   */
+  private assertExternal(items: RentalItemDto[]): void {
+    for (const item of items) {
+      const external = item.externalQuantity ?? 0;
+      const hasData = !!item.externalSupplier || !!item.externalPhone || !!item.externalNote || item.externalCost != null;
+      if (external > item.quantity) {
+        throw new BadRequestException(
+          `No se pueden traer ${external} unidades de otra empresa si el pedido es de ${item.quantity}.`,
+        );
+      }
+      if (external === 0 && hasData) {
+        throw new BadRequestException(
+          'Hay datos de otra empresa (nombre, teléfono, costo o nota) pero 0 unidades traídas: indicá cuántas unidades son o quitá esos datos.',
+        );
+      }
+      if (external > 0 && !item.externalSupplier) {
+        throw new BadRequestException(
+          'Indicá la empresa o el dueño a quien le alquilás las unidades que traés de afuera.',
+        );
+      }
+      if (external > 0) {
+        const bad = findUnprintable(`${item.externalSupplier} ${item.externalPhone ?? ''} ${item.externalNote ?? ''}`);
+        if (bad.length > 0) {
+          throw new BadRequestException(
+            `Los datos de la otra empresa tienen caracteres que no se pueden guardar (${bad.join(' ')}). Usá solo letras, números y signos comunes.`,
+          );
+        }
+      }
+    }
+  }
+
+  /** Los campos de "unidades de otra empresa" de un renglón, listos para guardar (todo vacío si no trae ninguna). */
+  private externalFields(item: RentalItemDto) {
+    const external = item.externalQuantity ?? 0;
+    return external > 0
+      ? {
+          externalQuantity: external,
+          externalSupplier: item.externalSupplier ?? null,
+          externalPhone: item.externalPhone ?? null,
+          externalCost: item.externalCost ?? null,
+          externalNote: item.externalNote ?? null,
+        }
+      : { externalQuantity: 0, externalSupplier: null, externalPhone: null, externalCost: null, externalNote: null };
   }
 
   private withPhase<T extends { status: string; eventDate: Date; returnDate: Date }>(rental: T) {
@@ -206,6 +261,7 @@ export class RentalsService {
     const shippingPrice = data.shippingPrice ?? (await this.resolveShippingPrice(data.cityId));
     const delivery = this.deliveryFields(data);
     this.assertWindows(data);
+    this.assertExternal(data.items);
     const wanted = this.aggregate(data.items);
     const productIds = [...wanted.keys()];
 
@@ -271,6 +327,7 @@ export class RentalsService {
                 productId: item.productId,
                 unitPrice: priceFor(item),
                 color: item.color ?? null,
+                ...this.externalFields(item),
               })),
             },
           },
@@ -370,7 +427,8 @@ export class RentalsService {
         if (touchesShipping) update.shippingPrice = shippingPrice;
 
         if (touchesSchedule) {
-          const currentLines: RentalItemInput[] = current.items.map((i) => ({ productId: i.productId, quantity: i.quantity }));
+          if (data.items) this.assertExternal(data.items);
+          const currentLines: RentalItemInput[] = current.items.map((i) => ({ productId: i.productId, quantity: i.quantity, externalQuantity: i.externalQuantity }));
           const newLines = data.items ?? currentLines;
           const wanted = this.aggregate(newLines);
           const currentWanted = this.aggregate(currentLines);
@@ -416,7 +474,7 @@ export class RentalsService {
             update.totalPrice = itemsSubtotal + shippingPrice;
             update.items = {
               deleteMany: {},
-              create: data.items.map((item) => ({ quantity: item.quantity, productId: item.productId, unitPrice: priceFor(item), color: item.color ?? null })),
+              create: data.items.map((item) => ({ quantity: item.quantity, productId: item.productId, unitPrice: priceFor(item), color: item.color ?? null, ...this.externalFields(item) })),
             };
           }
         }
@@ -531,7 +589,7 @@ export class RentalsService {
 
         // Al reabrirlo o confirmarlo pasa a ocupar unidades: hay que comprobar
         // que sigan libres, porque mientras tanto pudo alquilarse ese stock.
-        const wanted = this.aggregate(current.items.map((i) => ({ productId: i.productId, quantity: i.quantity })));
+        const wanted = this.aggregate(current.items.map((i) => ({ productId: i.productId, quantity: i.quantity, externalQuantity: i.externalQuantity })));
         const productIds = [...wanted.keys()];
         await this.availability.lockProducts(tx, productIds);
         const products = await tx.product.findMany({ where: { id: { in: productIds } } });

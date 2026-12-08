@@ -223,6 +223,13 @@ describe('productHolders (quién tiene reservadas las unidades, para explicar un
     ]);
   });
 
+  it('las unidades traídas de otra empresa no cuentan: solo se muestran las nuestras', async () => {
+    const service = new AvailabilityService({} as any);
+    const { db } = mockDb([{ ...holderRow(5, 'Agrofield SRL', 150, '2026-12-12', '2026-12-13'), externalQuantity: 20 } as ReturnType<typeof holderRow>]);
+    const holders = await service.productHolders(db, 1, 100, 110);
+    expect(holders[0].quantity).toBe(130);
+  });
+
   it('pasa productId, el rango y excludeRentalId al armar la consulta (no se filtra por otro producto ni se incluye el propio alquiler)', async () => {
     const service = new AvailabilityService({} as any);
     const { db, findMany } = mockDb([]);

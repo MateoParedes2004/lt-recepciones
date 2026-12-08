@@ -162,6 +162,18 @@ model RentalItem {
   // "Mantel para Tablón (Negro)". Nulo = todavía no eligió color.
   color     String?
 
+  // Unidades de este renglón que NO son nuestras: cuando el pedido supera el
+  // stock, se alquilan a otra empresa del rubro para completarlo. Esas unidades
+  // no ocupan nuestro inventario (la disponibilidad descuenta externalQuantity)
+  // pero sí suman su costo como gasto en las estadísticas. 0 = todas son nuestras.
+  externalQuantity Int     @default(0)
+  // Empresa o dueño a quien se las alquilamos (obligatorio si externalQuantity > 0).
+  externalSupplier String?
+  externalPhone    String?
+  // Lo que pagamos en total por esas unidades, en Gs. (null = todavía no se cargó).
+  externalCost     Float?
+  externalNote     String?
+
   // Conexión con el Alquiler general
   rentalId  Int
   rental    Rental   @relation(fields: [rentalId], references: [id], onDelete: Cascade)

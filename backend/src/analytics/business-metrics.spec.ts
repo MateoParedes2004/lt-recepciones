@@ -40,6 +40,22 @@ describe('productOccupancy', () => {
     });
   });
 
+  it('las unidades traídas de otra empresa no ocupan nuestro inventario', () => {
+    const r = {
+      status: 'DEVUELTO',
+      eventDay: D('2026-11-10'),
+      returnDay: D('2026-11-11'),
+      // 150 sillas pedidas, 20 son de otra empresa: 130 nuestras afuera 2 días.
+      items: [{ productId: 1, quantity: 150, externalQuantity: 20 }],
+    };
+    const u = productOccupancy([r], from, to, today).get(1)!;
+    expect(u.unitDays).toBe(260);
+    expect(u.peakUnits).toBe(130);
+    // Todo de afuera: no usa nada nuestro.
+    const all = { ...r, items: [{ productId: 1, quantity: 20, externalQuantity: 20 }] };
+    expect(productOccupancy([all], from, to, today).get(1)).toBeUndefined();
+  });
+
   it('suma alquileres que se pisan y encuentra el pico', () => {
     const r = productOccupancy(
       [

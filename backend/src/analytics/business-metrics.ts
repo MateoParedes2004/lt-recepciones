@@ -11,6 +11,8 @@
 export interface MetricItem {
   productId: number;
   quantity: number;
+  /** Unidades traídas de otra empresa: no son nuestras, no ocupan nuestro inventario. */
+  externalQuantity?: number;
 }
 
 export interface MetricRental {
@@ -55,14 +57,15 @@ export function productOccupancy(
     const stop = Math.min(end, to);
     if (stop < start) continue;
     for (const item of r.items) {
-      if (item.quantity <= 0) continue;
+      const own = item.quantity - (item.externalQuantity ?? 0);
+      if (own <= 0) continue;
       let d = deltas.get(item.productId);
       if (!d) {
         d = new Int32Array(length + 1);
         deltas.set(item.productId, d);
       }
-      d[start - from] += item.quantity;
-      d[stop - from + 1] -= item.quantity;
+      d[start - from] += own;
+      d[stop - from + 1] -= own;
     }
   }
 

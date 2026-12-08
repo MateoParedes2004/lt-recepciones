@@ -140,6 +140,8 @@ export class AvailabilityService {
       select: {
         productId: true,
         quantity: true,
+        // Las unidades traídas de otra empresa no ocupan nuestro inventario.
+        externalQuantity: true,
         rental: { select: { eventDate: true, returnDate: true } },
       },
     });
@@ -150,7 +152,7 @@ export class AvailabilityService {
       list.push({
         start: toDayIndex(row.rental.eventDate),
         end: effectiveEnd(toDayIndex(row.rental.returnDate), today),
-        quantity: row.quantity,
+        quantity: Math.max(0, row.quantity - (row.externalQuantity ?? 0)),
       });
       byProduct.set(row.productId, list);
     }
@@ -185,6 +187,7 @@ export class AvailabilityService {
       },
       select: {
         quantity: true,
+        externalQuantity: true,
         rental: { select: { id: true, clientName: true, eventDate: true, returnDate: true } },
       },
       orderBy: { rental: { eventDate: 'asc' } },
@@ -192,7 +195,8 @@ export class AvailabilityService {
     return rows.map((r) => ({
       rentalId: r.rental.id,
       clientName: r.rental.clientName,
-      quantity: r.quantity,
+      // Solo las unidades nuestras: las de otra empresa no le sacan stock a nadie.
+      quantity: Math.max(0, r.quantity - (r.externalQuantity ?? 0)),
       eventDate: r.rental.eventDate,
       returnDate: r.rental.returnDate,
     }));

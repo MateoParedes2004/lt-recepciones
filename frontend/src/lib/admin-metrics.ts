@@ -191,14 +191,16 @@ export function unitsOutByDay(rentals: Rental[], start: number, days: number, to
     const b = Math.min(last, end);
     if (b < a) continue;
     for (const item of r.items ?? []) {
-      if (item.quantity <= 0) continue;
+      // Las unidades traídas de otra empresa no ocupan nuestro inventario.
+      const own = item.quantity - (item.externalQuantity ?? 0);
+      if (own <= 0) continue;
       let d = deltas.get(item.productId);
       if (!d) {
         d = new Array(days + 1).fill(0);
         deltas.set(item.productId, d);
       }
-      d[a - start] += item.quantity;
-      d[b - start + 1] -= item.quantity;
+      d[a - start] += own;
+      d[b - start + 1] -= own;
     }
   }
   const out = new Map<number, number[]>();

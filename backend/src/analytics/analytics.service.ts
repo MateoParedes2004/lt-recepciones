@@ -825,6 +825,25 @@ export class AnalyticsService {
       0,
     );
     const totalAlquileres = alquileres.length;
+    // Lo que se les pagó a otras empresas por las unidades que se trajeron para
+    // completar pedidos (ver RentalItem.externalQuantity). Es un gasto: no
+    // descuenta del ingreso (el cliente pagó el pedido completo), se muestra
+    // aparte y la ganancia es la diferencia.
+    let gastosTerceros = 0;
+    let unidadesTerceros = 0;
+    let alquileresConTerceros = 0;
+    let terceroSinCosto = 0;
+    for (const r of alquileres) {
+      let conTerceros = false;
+      for (const item of r.items) {
+        if (item.externalQuantity <= 0) continue;
+        conTerceros = true;
+        unidadesTerceros += item.externalQuantity;
+        if (item.externalCost == null) terceroSinCosto += 1;
+        else gastosTerceros += item.externalCost;
+      }
+      if (conTerceros) alquileresConTerceros += 1;
+    }
     const totalVisitas = visitas.reduce((acc, v) => acc + v.count, 0);
     const totalVisitasAnterior = visitasPrevias.reduce(
       (acc, v) => acc + v.count,
@@ -925,6 +944,11 @@ export class AnalyticsService {
       alquileresActivos,
       alquileresDevueltos,
       alquileresReservados,
+      gastosTerceros,
+      gananciaNeta: totalIngresos - gastosTerceros,
+      unidadesTerceros,
+      alquileresConTerceros,
+      terceroSinCosto,
       picoBucket,
       picoVisitas,
       picoAlquileres,
@@ -1020,7 +1044,13 @@ export class AnalyticsService {
           status: true,
           eventDate: true,
           returnDate: true,
-          items: { select: { productId: true, quantity: true } },
+          items: {
+            select: {
+              productId: true,
+              quantity: true,
+              externalQuantity: true,
+            },
+          },
         },
       }),
       this.prisma.product.findMany({

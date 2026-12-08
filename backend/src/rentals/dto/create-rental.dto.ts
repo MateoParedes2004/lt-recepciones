@@ -54,6 +54,40 @@ export class RentalItemDto {
   @IsString()
   @MaxLength(40)
   color?: string | null;
+
+  // Cuántas de estas unidades se traen de OTRA empresa (0 o sin mandar = todas
+  // son nuestras). No pueden ser más que `quantity` (lo controla el servicio).
+  // Esas unidades no ocupan nuestro stock; su costo cuenta como gasto.
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  externalQuantity?: number;
+
+  // A quién se las alquilamos: empresa o dueño (obligatorio si hay unidades externas).
+  @IsOptional()
+  @Transform(cleanLabel)
+  @IsString()
+  @MaxLength(100)
+  externalSupplier?: string | null;
+
+  @IsOptional()
+  @Transform(cleanLabel)
+  @IsString()
+  @MaxLength(40)
+  externalPhone?: string | null;
+
+  // Lo que se pagó EN TOTAL por esas unidades (Gs. enteros). null = todavía no se sabe.
+  @IsOptional()
+  @IsInt({ message: 'El costo de las unidades de otra empresa tiene que ser un monto en guaraníes, sin decimales.' })
+  @Min(0)
+  @Max(1_000_000_000)
+  externalCost?: number | null;
+
+  @IsOptional()
+  @Transform(cleanLabel)
+  @IsString()
+  @MaxLength(300)
+  externalNote?: string | null;
 }
 
 export class CreateRentalDto {

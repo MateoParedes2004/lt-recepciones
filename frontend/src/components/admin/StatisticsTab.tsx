@@ -181,6 +181,12 @@ interface Kpis {
   // null si no existe el rubro "Manteles" (ver AnalyticsService).
   manteles?: { conManteles: number; sinManteles: number } | null;
   alquileresReservados?: number;
+  // Unidades traídas de otras empresas para completar pedidos (opcional: un backend sin actualizar no lo manda).
+  gastosTerceros?: number;
+  gananciaNeta?: number;
+  unidadesTerceros?: number;
+  alquileresConTerceros?: number;
+  terceroSinCosto?: number;
 }
 
 interface KpisAnteriores { totalIngresos: number; totalAlquileres: number; ticketPromedio: number; totalVisitas: number; clientesRepitenPct: number }
@@ -508,6 +514,18 @@ export default function StatisticsTab() {
         <KpiCard label="Alquileres confirmados" value={String(kpis?.totalAlquileres ?? 0)} delta={<DeltaChip current={kpis?.totalAlquileres ?? 0} previous={prev?.totalAlquileres} enCurso={enCurso} />} spark={spark((p) => p.pedidos)} />
         <KpiCard label="Ticket promedio" value={formatPYG(kpis?.ticketPromedio ?? 0)} delta={<DeltaChip current={kpis?.ticketPromedio ?? 0} previous={prev?.ticketPromedio} enCurso={enCurso} />} spark={spark((p) => (p.pedidos ? p.ingresos / p.pedidos : 0))} />
         <KpiCard label="Visitantes del sitio" value={String(visitas)} delta={<DeltaChip current={visitas} previous={prev?.totalVisitas ?? kpis?.totalVisitasAnterior} enCurso={enCurso} />} spark={spark((p) => p.visitas)} />
+        {(kpis?.alquileresConTerceros ?? 0) > 0 && (
+          <KpiCard
+            label="Gastos a otras empresas"
+            value={formatPYG(kpis?.gastosTerceros ?? 0)}
+            delta={null}
+            note={[
+              `Ingresos menos este gasto: ${formatPYG(kpis?.gananciaNeta ?? kpis?.totalIngresos ?? 0)}`,
+              `${kpis?.unidadesTerceros ?? 0} ${kpis?.unidadesTerceros === 1 ? "unidad alquilada" : "unidades alquiladas"} a terceros en ${kpis?.alquileresConTerceros} ${kpis?.alquileresConTerceros === 1 ? "alquiler" : "alquileres"}`,
+              (kpis?.terceroSinCosto ?? 0) > 0 ? `Faltan cargar ${kpis?.terceroSinCosto} ${kpis?.terceroSinCosto === 1 ? "costo" : "costos"}: la ganancia real es menor` : "",
+            ].filter(Boolean).join(" · ")}
+          />
+        )}
         <KpiCard
           label="Clientes que repiten"
           value={negocio.clientes ? `${Math.round(negocio.clientes.pct)}%` : "–"}
