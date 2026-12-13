@@ -29,13 +29,14 @@ const RENTAL_INCLUDE = {
 type RentalItemInput = { productId: number; quantity: number; externalQuantity?: number | null };
 const WINDOW_KEYS = ['deliveryWindowFrom', 'deliveryWindowTo', 'pickupWindowFrom', 'pickupWindowTo'] as const;
 type WindowKey = (typeof WINDOW_KEYS)[number];
-type DeliveryInput = Pick<CreateRentalDto, 'deliveryLat' | 'deliveryLng' | 'deliveryAddress' | 'deliveryUrl' | 'deliveryKm' | WindowKey>;
+type DeliveryInput = Pick<CreateRentalDto, 'deliveryLat' | 'deliveryLng' | 'deliveryAddress' | 'deliveryUrl' | 'deliveryKm' | 'notes' | WindowKey>;
 type DeliveryFields = {
   deliveryLat?: number | null;
   deliveryLng?: number | null;
   deliveryAddress?: string | null;
   deliveryUrl?: string | null;
   deliveryKm?: number | null;
+  notes?: string | null;
 } & Partial<Record<WindowKey, string | null>>;
 
 /**
@@ -113,6 +114,8 @@ export class RentalsService {
     if (data.deliveryUrl !== undefined)
       fields.deliveryUrl = data.deliveryUrl?.trim() || null;
     for (const key of WINDOW_KEYS) if (data[key] !== undefined) fields[key] = data[key] ?? null;
+    // Las notas del pedido viajan con los datos de entrega: al editar, sin mandarlas se conservan.
+    if (data.notes !== undefined) fields.notes = data.notes?.trim() || null;
     return fields;
   }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Truck, Package, RotateCcw, Navigation, Phone, MessageCircle, CheckCircle2, Undo2, TriangleAlert, Loader2, Save, ExternalLink, ShieldCheck, Route as RouteIcon, Clock, Flag, MapPin } from "lucide-react";
+import { Truck, Package, RotateCcw, Navigation, Phone, MessageCircle, CheckCircle2, Undo2, TriangleAlert, Loader2, Save, ExternalLink, ShieldCheck, Route as RouteIcon, Clock, Flag, MapPin, StickyNote } from "lucide-react";
 import { apiFetch, readApiError } from "../../lib/api";
 import { toWhatsappNumber, whatsappLinkTo } from "../../lib/site";
 import type { DispatchPlan, PlanRoute, PlanStop } from "../../types";
@@ -318,6 +318,11 @@ function StopRow({ stop, index, saved, busy, onMark }: { stop: PlanStop; index: 
             {(stop.cityName || stop.address) && <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5 text-slate-400" />{[stop.cityName, stop.address].filter(Boolean).join(" · ")}</span>}
             <span>{stop.units} {stop.units === 1 ? "unidad" : "unidades"} · ~{stop.serviceMin} min en el lugar</span>
           </p>
+          {stop.notes && (
+            <p className="mt-1 text-sm text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex gap-1.5 whitespace-pre-line break-words">
+              <StickyNote className="w-4 h-4 mt-0.5 shrink-0" /><span>{stop.notes}</span>
+            </p>
+          )}
 
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Chip tone="slate">{stop.legMin} min · {formatKm(stop.legKm)} desde la anterior</Chip>

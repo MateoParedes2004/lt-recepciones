@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Trash2, Search, X, CheckCircle, CalendarDays, PlusCircle, MapPin, Pencil, Ban, RotateCcw, TriangleAlert, List, LayoutGrid, ChevronDown, ChevronUp, Users, Star, FileText, Receipt, BadgeCheck, Navigation, LocateFixed } from "lucide-react";
+import { Plus, Trash2, Search, X, CheckCircle, CalendarDays, PlusCircle, MapPin, Pencil, Ban, RotateCcw, TriangleAlert, List, LayoutGrid, ChevronDown, ChevronUp, Users, Star, FileText, Receipt, BadgeCheck, Navigation, LocateFixed, StickyNote } from "lucide-react";
 import { apiFetch, readApiError } from "../../lib/api";
 import { formatInvoiceNumber, sharePdf } from "../../lib/invoice";
 import { useToast } from "./ToastProvider";
@@ -45,12 +45,12 @@ interface DeliveryPoint { lat: number; lng: number; km: number | null; method?: 
 // deliveryInput = lo que se pegó (link o coordenadas); delivery = el punto ya
 // leído. Si se cambia el texto, el punto se descarta hasta volver a calcular.
 // deposit: seña pagada en Gs. como texto del <input> ("" = sin registrar).
-interface RentalForm { clientName: string; clientPhone: string; cityId: string; shippingPrice: number | string; deposit: string; eventDate: string; returnDate: string; items: RentalFormItem[]; deliveryInput: string; deliveryAddress: string; delivery: DeliveryPoint | null; deliveryFrom: string; deliveryTo: string; pickupFrom: string; pickupTo: string }
+interface RentalForm { clientName: string; clientPhone: string; cityId: string; shippingPrice: number | string; deposit: string; eventDate: string; returnDate: string; items: RentalFormItem[]; deliveryInput: string; deliveryAddress: string; delivery: DeliveryPoint | null; deliveryFrom: string; deliveryTo: string; pickupFrom: string; pickupTo: string; notes: string }
 
-const EMPTY_FORM: RentalForm = { clientName: "", clientPhone: "", cityId: "", shippingPrice: "", deposit: "", eventDate: "", returnDate: "", items: [{ productId: "", quantity: 1, unitPrice: "", color: "", ...NO_EXTERNAL }], deliveryInput: "", deliveryAddress: "", delivery: null, deliveryFrom: "", deliveryTo: "", pickupFrom: "", pickupTo: "" };
+const EMPTY_FORM: RentalForm = { clientName: "", clientPhone: "", cityId: "", shippingPrice: "", deposit: "", eventDate: "", returnDate: "", items: [{ productId: "", quantity: 1, unitPrice: "", color: "", ...NO_EXTERNAL }], deliveryInput: "", deliveryAddress: "", delivery: null, deliveryFrom: "", deliveryTo: "", pickupFrom: "", pickupTo: "", notes: "" };
 
 // La ubicación guardada de un alquiler, como la espera el formulario.
-const deliveryFormFields = (r: Rental): Pick<RentalForm, "deliveryInput" | "deliveryAddress" | "delivery" | "deliveryFrom" | "deliveryTo" | "pickupFrom" | "pickupTo"> => {
+const deliveryFormFields = (r: Rental): Pick<RentalForm, "deliveryInput" | "deliveryAddress" | "delivery" | "deliveryFrom" | "deliveryTo" | "pickupFrom" | "pickupTo" | "notes"> => {
   const hasPoint = r.deliveryLat != null && r.deliveryLng != null;
   return {
     // Se muestra el link que se pegó (si se guardó); si no, las coordenadas.
@@ -61,6 +61,7 @@ const deliveryFormFields = (r: Rental): Pick<RentalForm, "deliveryInput" | "deli
     deliveryTo: r.deliveryWindowTo ?? "",
     pickupFrom: r.pickupWindowFrom ?? "",
     pickupTo: r.pickupWindowTo ?? "",
+    notes: r.notes ?? "",
   };
 };
 
@@ -397,6 +398,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
       deliveryTo: "",
       pickupFrom: "",
       pickupTo: "",
+      notes: "",
     });
     setCalcKm(kmOfCity(matchedCity?.id));
     setLocateError(null);
@@ -645,6 +647,9 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
         deliveryWindowTo: rentalForm.deliveryTo || null,
         pickupWindowFrom: rentalForm.pickupFrom || null,
         pickupWindowTo: rentalForm.pickupTo || null,
+        // Notas internas: solo se mandan si hay texto o si se borró una que existía (igual que la seña,
+        // para que un servidor todavía sin actualizar siga aceptando los pedidos que no las usan).
+        ...(rentalForm.notes.trim() || editingRental?.notes ? { notes: rentalForm.notes.trim() || null } : {}),
         // La seña solo se manda si cambió (al crear: si se cargó). Así, si Vercel
         // publica antes que Render, el servidor viejo —que rechaza campos que no
         // conoce— sigue aceptando todo lo que no toque la seña.
@@ -951,6 +956,11 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                       </a>
                     )}
                     {rental.deliveryAddress && <p className="text-xs text-slate-500 mb-1 max-w-56">{rental.deliveryAddress}</p>}
+                    {rental.notes && (
+                      <p title={rental.notes} className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-1 max-w-56 flex gap-1">
+                        <StickyNote className="w-3 h-3 mt-0.5 shrink-0" /><span className="whitespace-pre-line break-words line-clamp-4 min-w-0">{rental.notes}</span>
+                      </p>
+                    )}
                     <div className="text-xs bg-slate-100 inline-block px-2 py-1 rounded text-slate-600">
                       <strong>Uso:</strong> {formatFechaCalendario(rental.eventDate)} <br/>
                       <strong>Devolución:</strong> {formatFechaCalendario(rental.returnDate)}
@@ -1144,6 +1154,17 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                           </fieldset>
                         ))}
                       </div>
+                      {/* Notas internas: lo que pidió el cliente, para no tener que buscarlo en el chat. */}
+                      <label className="mt-3 block text-xs font-medium text-slate-600">
+                        Notas del pedido <span className="text-slate-400">(opcional, no sale en el presupuesto)</span>
+                        <textarea
+                          rows={2} maxLength={1000}
+                          value={rentalForm.notes}
+                          onChange={(e) => setRentalForm({ ...rentalForm, notes: e.target.value })}
+                          className="mt-1 w-full px-4 py-2 border rounded-xl text-sm text-slate-900 resize-y"
+                          placeholder="Ej. Entregar antes de las 10:00 y retirar el domingo después de las 18:00. Llamar a Ana al llegar."
+                        />
+                      </label>
                     </div>
                     <div>
                       <label className="block text-sm font-medium text-slate-700 mb-1">Ciudad de Entrega</label>

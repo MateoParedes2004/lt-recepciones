@@ -10,6 +10,8 @@ export interface PlanStopView {
   clientPhone: string | null;
   /** Referencia escrita para el que entrega ("portón negro"). */
   address: string | null;
+  /** Notas internas del pedido (lo que pidió el cliente: horarios, a quién llamar…). */
+  notes: string | null;
   cityName: string | null;
   lat: number;
   lng: number;

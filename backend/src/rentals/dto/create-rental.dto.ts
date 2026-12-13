@@ -78,7 +78,10 @@ export class RentalItemDto {
 
   // Lo que se pagó EN TOTAL por esas unidades (Gs. enteros). null = todavía no se sabe.
   @IsOptional()
-  @IsInt({ message: 'El costo de las unidades de otra empresa tiene que ser un monto en guaraníes, sin decimales.' })
+  @IsInt({
+    message:
+      'El costo de las unidades de otra empresa tiene que ser un monto en guaraníes, sin decimales.',
+  })
   @Min(0)
   @Max(1_000_000_000)
   externalCost?: number | null;
@@ -116,7 +119,9 @@ export class CreateRentalDto {
   // Seña que ya pagó el cliente, en Guaraníes enteros. null = quitarla (al
   // editar). El servidor comprueba que no supere el total del alquiler.
   @IsOptional()
-  @IsInt({ message: 'La seña tiene que ser un monto en guaraníes, sin decimales.' })
+  @IsInt({
+    message: 'La seña tiene que ser un monto en guaraníes, sin decimales.',
+  })
   @Min(0, { message: 'La seña no puede ser negativa.' })
   @Max(1_000_000_000)
   depositAmount?: number | null;
@@ -186,6 +191,26 @@ export class CreateRentalDto {
   @Transform(emptyToNull)
   @Matches(HORA, { message: 'pickupWindowTo debe tener formato HH:MM' })
   pickupWindowTo?: string | null;
+
+  // Notas internas del pedido (texto libre, puede tener varias líneas). Se
+  // normaliza (NFC, saltos de línea de Windows → "\n", sin espacios en los
+  // bordes); vacío = sin notas (null). Se rechazan caracteres de control que
+  // no sean salto de línea o tabulación.
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string'
+      ? value.normalize('NFC').replace(/\r\n?/g, '\n').trim() || null
+      : value,
+  )
+  @IsString()
+  @MaxLength(1000, {
+    message: 'Las notas del pedido pueden tener hasta 1000 caracteres.',
+  })
+  // eslint-disable-next-line no-control-regex
+  @Matches(/^[^\x00-\x08\x0B-\x1F\x7F]*$/, {
+    message: 'Las notas del pedido tienen caracteres que no se pueden guardar.',
+  })
+  notes?: string | null;
 
   @Matches(FECHA_CALENDARIO, {
     message: 'eventDate debe tener formato AAAA-MM-DD',

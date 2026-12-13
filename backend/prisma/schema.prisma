@@ -129,6 +129,13 @@ model Rental {
   pickupWindowFrom   String?
   pickupWindowTo     String?
 
+  // Notas internas del pedido, en texto libre (varias líneas): lo que el cliente
+  // pidió y conviene tener a mano sin buscar en el chat ("entregar antes de las
+  // 10, retirar el domingo después de las 18, llamar a Ana al llegar"). Las ve
+  // el equipo en el panel y el que reparte en Rutas; NO salen en el PDF del
+  // presupuesto ni en la factura. null = sin notas.
+  notes              String?
+
   // Relación: Un alquiler tiene muchos productos adentro (ítems)
   items       RentalItem[]
 

@@ -136,6 +136,8 @@ export interface Rental {
   deliveryWindowTo?: string | null;
   pickupWindowFrom?: string | null;
   pickupWindowTo?: string | null;
+  /** Notas internas del pedido (lo que pidió el cliente: horarios, a quién llamar…). No salen en el PDF. */
+  notes?: string | null;
   items: RentalItem[];
   /** Quién lo cargó en el panel (null en los cargados antes de que existiera el dato). */
   createdBy?: { name: string } | null;
@@ -278,6 +280,8 @@ export interface PlanStop {
   clientName: string;
   clientPhone: string | null;
   address: string | null;
+  /** Notas internas del pedido (opcional: un servidor sin actualizar no las manda). */
+  notes?: string | null;
   cityName: string | null;
   lat: number;
   lng: number;

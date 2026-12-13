@@ -583,6 +583,7 @@ function stopView(
     clientName: c.rental.clientName,
     clientPhone: c.rental.clientPhone || null,
     address: c.rental.deliveryAddress,
+    notes: c.rental.notes ?? null,
     cityName: c.rental.city?.name ?? null,
     lat: c.point.lat,
     lng: c.point.lng,
