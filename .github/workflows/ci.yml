@@ -1,0 +1,82 @@
+# Verificación automática en cada push a main (y en cada pull request).
+#
+# Corre lo mismo que se corre a mano antes de subir: chequeo de tipos, las
+# pruebas del backend y el build de las dos partes. Si algo falla, GitHub
+# avisa por mail y el commit queda marcado con una ✗ roja.
+#
+# Para que Render NO publique un backend que no pasó esta verificación:
+# Render → lt-recepciones-api → Settings → Build & Deploy → Auto-Deploy →
+# "After CI Checks Pass" (ver docs/copias-de-seguridad.md, sección Render).
+#
+# No usa ningún secreto ni se conecta a la base real: las pruebas son
+# unitarias y el build del frontend tolera que el backend no responda.
+
+name: Verificación
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Si se suben dos commits seguidos, la verificación del primero se cancela.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (tipos, pruebas y build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      # Solo para que `prisma generate` lea la configuración: nada se conecta a esta URL.
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npx prisma generate
+      - name: Chequeo de tipos
+        run: npx tsc --noEmit
+      - name: Pruebas
+        run: npx jest --ci
+      - name: Build
+        run: npm run build
+
+  frontend:
+    name: Frontend (tipos, lint y build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      # Un puerto cerrado a propósito: el build arma las páginas vacías (como
+      # cuando Render está dormido en Vercel) y no depende del backend real.
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:59999
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Chequeo de tipos
+        run: npx tsc --noEmit
+      - name: Lint
+        run: npm run lint
+      - name: Build
+        run: npm run build

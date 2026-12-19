@@ -36,6 +36,7 @@ Este es un proyecto **Full Stack** desarrollado de forma independiente, abarcand
 ### DevOps & Calidad
 * **Docker & Docker Compose:** Contenedorización completa del entorno de desarrollo.
 * **Git/GitHub:** Control de versiones bajo estándares de la industria.
+* **GitHub Actions:** verificación automática (tipos, pruebas y build) en cada push, y copia de seguridad diaria y cifrada de la base, con prueba de restauración (ver [docs/copias-de-seguridad.md](docs/copias-de-seguridad.md)).
 
 ---
 

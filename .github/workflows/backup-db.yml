@@ -1,0 +1,202 @@
+# Copia de seguridad diaria de la base de producción (Aiven).
+#
+# Qué hace, en orden:
+#   1. Copia toda la base con pg_dump (solo lectura: no modifica nada en Aiven).
+#   2. Comprueba que la copia trae las tablas del sistema.
+#   3. La RESTAURA en una base vacía descartable y compara tablas y filas: así
+#      se sabe todos los días que la copia sirve de verdad, no solo que existe.
+#   4. La cifra con AES-256 usando BACKUP_PASSPHRASE y comprueba que se descifra.
+#   5. La guarda como "artifact" de GitHub durante 90 días.
+#
+# El repositorio es PÚBLICO: cualquiera con cuenta de GitHub puede ver los
+# registros de esta tarea y bajar sus artifacts. Por eso la copia sale
+# SIEMPRE cifrada (sin la clave es ilegible) y los registros no muestran
+# datos ni cantidades del negocio. La copia sin cifrar nunca sale de la
+# máquina temporal de GitHub, que se destruye al terminar.
+#
+# Configuración (una sola vez) y cómo bajar/restaurar una copia:
+# docs/copias-de-seguridad.md
+#
+# Si la tarea falla, GitHub manda un mail. Causas típicas: un secreto mal
+# cargado, Aiven caído, o Aiven pasó a Postgres 19 (subir PG_IMAGE a
+# postgres:19: pg_dump tiene que ser de la misma versión o más nueva).
+
+name: Copia de seguridad de la base
+
+on:
+  schedule:
+    # Todos los días 04:17 hora de Paraguay (07:17 UTC). Minuto "raro" a
+    # propósito: a la hora en punto GitHub se satura y atrasa las tareas.
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-db
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Copiar, probar y cifrar
+    # Las copias (forks) del repositorio no corren esta tarea.
+    if: github.repository == 'MateoParedes2004/lt-recepciones'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PG_IMAGE: postgres:18
+    services:
+      # Base vacía y descartable donde se prueba restaurar la copia.
+      restore-test:
+        image: postgres:18
+        env:
+          POSTGRES_USER: restore
+          POSTGRES_PASSWORD: restore
+          POSTGRES_DB: restore
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U restore"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Revisar los secretos
+        env:
+          DB_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          DB_URL="$(printf '%s' "$DB_URL" | tr -d '\r\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+          if [ -z "$DB_URL" ]; then
+            echo "::error::Falta el secreto BACKUP_DATABASE_URL (ver docs/copias-de-seguridad.md)."
+            exit 1
+          fi
+          case "$DB_URL" in
+            postgres://*|postgresql://*) ;;
+            *)
+              echo "::error::BACKUP_DATABASE_URL tiene que empezar con postgres:// (la Service URI de Aiven)."
+              exit 1
+              ;;
+          esac
+          if [ "${#PASSPHRASE}" -lt 24 ]; then
+            echo "::error::Falta el secreto BACKUP_PASSPHRASE o tiene menos de 24 caracteres."
+            exit 1
+          fi
+
+      - name: Copiar la base (pg_dump)
+        env:
+          DB_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          DB_CA: ${{ secrets.BACKUP_DATABASE_CA_CERT }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/backup"
+          umask 077
+          mkdir -p "$WORK"
+          # Sin espacios ni saltos de línea sobrantes (pasa al pegar el secreto).
+          DB_URL="$(printf '%s' "$DB_URL" | tr -d '\r\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+          # Se descartan los parámetros de la URL (Aiven trae ?sslmode=require)
+          # para fijar acá cómo se verifica la conexión.
+          base="${DB_URL%%\?*}"
+          # La contraseña va dentro de la URL: se oculta en los registros por si
+          # algún mensaje de error la llegara a mostrar.
+          password="$(printf '%s' "$base" | sed -nE 's#^[a-z]+://[^:/@]*:([^@]*)@.*#\1#p')"
+          if [ -n "$password" ]; then echo "::add-mask::$password"; fi
+          if [ -n "$DB_CA" ]; then
+            # Acepta el certificado con saltos de línea reales o escritos como \n
+            # (y sin los \r que agrega Windows al copiar).
+            printf '%s\n' "$DB_CA" | tr -d '\r' | sed 's/\\n/\n/g' > "$WORK/ca.pem"
+            if ! grep -q -- '-----BEGIN CERTIFICATE-----' "$WORK/ca.pem"; then
+              echo "::error::BACKUP_DATABASE_CA_CERT no parece un certificado: tiene que incluir la línea -----BEGIN CERTIFICATE-----."
+              exit 1
+            fi
+            chmod 644 "$WORK/ca.pem"
+            export CONN="${base}?sslmode=verify-full&sslrootcert=/work/ca.pem"
+          else
+            echo "::warning::Sin BACKUP_DATABASE_CA_CERT: la conexión va cifrada pero sin verificar el certificado de Aiven."
+            export CONN="${base}?sslmode=require"
+          fi
+          chmod 777 "$WORK"
+          docker run --rm -v "$WORK:/work" -e CONN "$PG_IMAGE" \
+            sh -c 'pg_dump "$CONN" --no-owner --no-privileges --file=/work/db.sql'
+
+          tables=$(grep -c '^CREATE TABLE public\.' "$WORK/db.sql" || true)
+          for t in Rental RentalItem Product Category User Invoice; do
+            if ! grep -q "^CREATE TABLE public\.\"$t\" " "$WORK/db.sql"; then
+              echo "::error::La copia no trae la tabla $t: algo salió mal, no se guarda."
+              exit 1
+            fi
+          done
+          # Una base de producción con catálogo o usuarios vacíos no es normal
+          # (se borró algo, o se apuntó a una base nueva). Si se guardara igual,
+          # a los 90 días ya no quedaría ninguna copia buena: se frena y se avisa.
+          for t in Category Product User; do
+            rows=$(awk -v hdr="COPY public.\"$t\" " 'index($0, hdr) == 1 {inside=1; next} inside && /^\\\.$/ {exit} inside {n++} END {print n+0}' "$WORK/db.sql")
+            if [ "$rows" -eq 0 ]; then
+              echo "::error::La tabla $t está VACÍA en producción. No se guarda la copia para no reemplazar las buenas: revisá la base."
+              exit 1
+            fi
+          done
+          echo "Copia hecha: $tables tablas."
+
+      - name: Probar que la copia se puede restaurar
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/backup"
+          psql_restore() {
+            docker run --rm --network host -v "$WORK:/work" -e PGPASSWORD=restore "$PG_IMAGE" \
+              psql -h 127.0.0.1 -p 55432 -U restore -d restore -v ON_ERROR_STOP=1 "$@"
+          }
+          psql_restore -q -f /work/db.sql > /dev/null
+
+          expected_tables=$(grep -c '^CREATE TABLE public\.' "$WORK/db.sql")
+          restored_tables=$(psql_restore -tAc "select count(*) from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'")
+          # Filas en la copia = renglones entre cada "COPY public.… FROM stdin;" y su "\."
+          # (mismo esquema que se cuenta en la base restaurada).
+          expected_rows=$(awk '/^COPY public\..* FROM stdin;$/ {inside=1; next} inside && /^\\\.$/ {inside=0; next} inside {n++} END {print n+0}' "$WORK/db.sql")
+          restored_rows=$(psql_restore -tAc "select coalesce(sum((xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', table_schema, table_name), false, true, '')))[1]::text::bigint), 0) from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'")
+
+          if [ "$expected_tables" != "$restored_tables" ] || [ "$expected_rows" != "$restored_rows" ]; then
+            echo "::error::La copia NO se restauró completa (tablas o filas distintas): no se guarda."
+            exit 1
+          fi
+          echo "Restauración de prueba OK: mismas tablas y mismas filas que la base real."
+
+      - name: Cifrar la copia
+        id: encrypt
+        env:
+          PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/backup"
+          umask 077
+          day=$(TZ=America/Asuncion date +%F)
+          mkdir -p "$WORK/out"
+          out="$WORK/out/lt-recepciones-db-$day.sql.gpg"
+          gpg --batch --yes --quiet --pinentry-mode loopback --passphrase-fd 3 \
+            --symmetric --cipher-algo AES256 --output "$out" "$WORK/db.sql" 3<<<"$PASSPHRASE"
+          # Se descifra de nuevo con la misma clave: tiene que dar exactamente la misma copia.
+          original=$(sha256sum < "$WORK/db.sql" | cut -d' ' -f1)
+          roundtrip=$(gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 3 \
+            --decrypt "$out" 3<<<"$PASSPHRASE" | sha256sum | cut -d' ' -f1)
+          if [ "$original" != "$roundtrip" ]; then
+            echo "::error::La copia cifrada no se pudo descifrar igual al original."
+            exit 1
+          fi
+          rm -f "$WORK/db.sql" "$WORK/ca.pem"
+          echo "day=$day" >> "$GITHUB_OUTPUT"
+          echo "Copia cifrada y comprobada."
+
+      - name: Guardar la copia cifrada (90 días)
+        uses: actions/upload-artifact@v7
+        with:
+          name: lt-recepciones-db-${{ steps.encrypt.outputs.day }}
+          path: ${{ runner.temp }}/backup/out/
+          retention-days: 90
+          # Ya viene comprimida dentro del cifrado: comprimir de nuevo no achica nada.
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Borrar los archivos temporales
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/backup"
