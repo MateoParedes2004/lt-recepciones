@@ -40,7 +40,7 @@ npm install && npx prisma generate && npm run db:deploy && npm run build
 En el primer deploy con este comando, el registro de Render tiene que decir:
 
 ```
-La base tiene 19 tablas pero ninguna migración registrada (se creó con "db push"): se adopta.
+La base tiene 19 tablas pero ninguna migración registrada (se creó con "db push"): se intenta adoptar.
 ✅ Base adoptada: 0_init quedó registrada como aplicada (no se modificó ninguna tabla).
 No hay migraciones pendientes.
 ✅ La base está al día con schema.prisma.
@@ -48,8 +48,13 @@ No hay migraciones pendientes.
 
 "Adoptar" solo anota en la tabla `_prisma_migrations` que la estructura actual
 corresponde a la migración inicial. No modifica ninguna tabla ni ningún dato.
-Antes de hacerlo, comprueba que la base coincide **exactamente** con
-`schema.prisma`; si no coincide, no toca nada y muestra las diferencias.
+Antes de hacerlo, comprueba que la base coincide **exactamente** con la
+estructura de `0_init` (guardada aparte en `prisma/baseline/0_init.prisma`, que
+no se edita nunca); si no coincide, no toca nada y muestra las diferencias. Una
+vez adoptada, aplica las migraciones que vinieron después (por ejemplo
+`registro_de_pagos`).
+
+(En producción esto ya pasó el 2026-12-20: la base de Render está adoptada.)
 
 ### Tu base local (Docker)
 
@@ -60,10 +65,12 @@ cd backend
 npm run db:deploy
 ```
 
-Tiene que decir lo mismo que en Render ("Base adoptada…"). Si dice que la base
-**no coincide**, tu base de prueba quedó desactualizada. Como es solo de prueba,
-se iguala con `npx prisma db push` (únicamente en la local, nunca en producción)
-y se vuelve a correr `npm run db:deploy`.
+Tiene que decir "Base adoptada…" y después aplicar las migraciones nuevas. Si
+dice que la base **no coincide**, tu base de prueba quedó desactualizada. Como es
+solo de prueba, se rehace de cero con `npx prisma migrate reset` (**borra los
+datos de prueba** y la arma con todas las migraciones; únicamente en la local,
+nunca en producción). Ya **no** sirve `npx prisma db push` para esto: dejaría la
+base con la estructura de hoy, que no es la de `0_init`, y la adopción la rechaza.
 
 > Desde ahora, **no usar más `npx prisma db push`**. Después de bajar cambios
 > que traen migraciones nuevas, alcanza con `npm run db:deploy`.
@@ -129,6 +136,22 @@ Borrar una columna que el código todavía usa rompe al backend anterior durante
 el deploy: primero se sube el código que deja de usarla y, en un deploy
 posterior, la migración que la borra.
 
+**Pendiente de este tipo (2026-12):** `Rental.depositAmount` (la seña vieja).
+La migración `registro_de_pagos` copió cada seña como primer pago y el código ya
+no la usa (solo la acepta al crear, para el panel viejo que quedó abierto en
+algún navegador). En un deploy posterior hay que:
+
+1. En una migración nueva, antes del `DROP COLUMN`, volver a copiar como pago
+   las señas de alquileres que todavía no tengan ningún pago (las que haya
+   cargado un panel viejo entre los dos deploys), con la misma consulta que
+   está al final de `registro_de_pagos/migration.sql`.
+2. Poner la línea `-- permitir-perdida-de-datos:` con el motivo.
+3. En el mismo commit: sacar `depositAmount` de `create-rental.dto.ts`,
+   `confirm-rental.dto.ts` y `rentals.service.ts`, y en el panel el respaldo de
+   `paidOf` (`frontend/src/lib/payments.ts`) y el campo en `types/index.ts`.
+4. Subirlo en un horario sin pedidos: durante el minuto del deploy, el backend
+   anterior todavía lee esa columna en cada consulta de alquileres.
+
 ---
 
 ## Si una migración falla a mitad de camino
@@ -150,5 +173,6 @@ anota la migración como fallida y **no aplica ninguna otra** hasta resolverla:
 | Archivo | Qué es |
 |---|---|
 | `backend/prisma/migrations/` | Una carpeta por cambio. `0_init` es la estructura completa al momento de pasar a migraciones. |
+| `backend/prisma/baseline/0_init.prisma` | Copia congelada del esquema tal como era en `0_init`: contra eso se compara una base vieja antes de adoptarla. No se edita (una prueba comprueba que sigue dando lo mismo que `0_init`). |
 | `backend/prisma/deploy-migrations.ts` | Lo que corre `npm run db:deploy`: adoptar, revisar, aplicar y comprobar. |
 | `backend/src/prisma/migration-safety.ts` | Las reglas de qué cuenta como "puede perder datos" (con sus pruebas en `migration-safety.spec.ts`). |

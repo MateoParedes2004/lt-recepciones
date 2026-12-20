@@ -7,9 +7,19 @@ import { CreateRentalDto, RentalItemDto } from './dto/create-rental.dto';
 import { UpdateRentalDto } from './dto/update-rental.dto';
 import { acceptsColor } from '../common/categories';
 import { findUnprintable } from '../common/printable';
+import { CreatePaymentDto } from './dto/create-payment.dto';
+import {
+  assertPaymentFits,
+  assertTotalCoversPaid,
+  formatGs,
+  paidTotal,
+  parsePaidAt,
+  type PaymentMethod,
+} from './payments';
 
-/** "Gs. 1.250.000", igual que en el panel (sin depender del ICU del servidor). */
-const formatGs = (amount: number) => `Gs. ${Math.round(amount).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
+/** Aviso para un panel abierto desde antes del registro de pagos (manda la seña vieja). */
+const OLD_PANEL_DEPOSIT =
+  'La seña ahora se registra como un pago (en la lista de Alquileres: "Registrar pago" o "Ver pagos"). Recargá la página para usar la versión nueva del panel.';
 
 export type RentalPhase = 'PRESUPUESTO' | 'RESERVADO' | 'EN_USO' | 'ATRASADO' | 'DEVUELTO' | 'CANCELADO';
 
@@ -24,6 +34,11 @@ const RENTAL_INCLUDE = {
   },
   // Quién cargó el presupuesto o alquiler (solo el nombre).
   createdBy: { select: { name: true } },
+  // Pagos del cliente, del más viejo al más nuevo, con quién los registró.
+  payments: {
+    orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
+    include: { createdBy: { select: { name: true } } },
+  },
 } satisfies Prisma.RentalInclude;
 
 type RentalItemInput = { productId: number; quantity: number; externalQuantity?: number | null };
@@ -203,8 +218,68 @@ export class RentalsService {
       : { externalQuantity: 0, externalSupplier: null, externalPhone: null, externalCost: null, externalNote: null };
   }
 
-  private withPhase<T extends { status: string; eventDate: Date; returnDate: Date }>(rental: T) {
-    return { ...rental, ...derivePhase(rental) };
+  /** Lo que devuelve la API: el alquiler con su etapa y cuánto pagó el cliente. */
+  private withPhase<
+    T extends {
+      status: string;
+      eventDate: Date;
+      returnDate: Date;
+      payments: { amount: number }[];
+    },
+  >(rental: T, today?: number) {
+    return {
+      ...rental,
+      ...derivePhase(rental, today),
+      paidAmount: paidTotal(rental.payments),
+    };
+  }
+
+  /**
+   * Bloquea la fila del alquiler hasta que termine la transacción: dos pagos
+   * (o un pago y un cambio de total) que llegan juntos se hacen uno después
+   * del otro, así la suma nunca pasa el total.
+   */
+  private async lockRental(
+    tx: Prisma.TransactionClient,
+    id: number,
+  ): Promise<void> {
+    await tx.$queryRaw`SELECT id FROM "Rental" WHERE id = ${id} FOR UPDATE`;
+  }
+
+  /** Lo que ya pagó el cliente por ese alquiler. */
+  private async paidSoFar(
+    tx: Prisma.TransactionClient,
+    rentalId: number,
+  ): Promise<number> {
+    const result = await tx.payment.aggregate({
+      where: { rentalId },
+      _sum: { amount: true },
+    });
+    return result._sum.amount ?? 0;
+  }
+
+  /**
+   * El pago que acompaña al crear o confirmar (la seña). Devuelve qué guardar
+   * o null si no hay pago. paymentAmount va siempre con su forma de pago.
+   */
+  private initialPayment(data: {
+    paymentAmount?: number;
+    paymentMethod?: PaymentMethod;
+  }) {
+    if (data.paymentAmount === undefined) {
+      if (data.paymentMethod !== undefined) {
+        throw new BadRequestException(
+          'Se indicó la forma de pago pero no el monto de la seña.',
+        );
+      }
+      return null;
+    }
+    if (data.paymentMethod === undefined) {
+      throw new BadRequestException(
+        'Elegí cómo pagó la seña: efectivo o transferencia.',
+      );
+    }
+    return { amount: data.paymentAmount, method: data.paymentMethod };
   }
 
   private async findOneOrFail(id: number) {
@@ -240,15 +315,6 @@ export class RentalsService {
     }
   }
 
-  /** Ningún alquiler puede tener una seña mayor a su total (sería un error de tipeo). */
-  private assertDeposit(deposit: number | null | undefined, total: number): void {
-    if (deposit != null && deposit > total) {
-      throw new BadRequestException(
-        `La seña (${formatGs(deposit)}) no puede ser mayor que el total del alquiler (${formatGs(total)}).`,
-      );
-    }
-  }
-
   // ----------------------------------------------------------------- crear
 
   /** `createdById`: quién lo carga (el usuario de la sesión), para mostrar "Cargado por". */
@@ -265,6 +331,19 @@ export class RentalsService {
     const delivery = this.deliveryFields(data);
     this.assertWindows(data);
     this.assertExternal(data.items);
+    // La seña es el primer pago. Un panel viejo (abierto desde antes del
+    // registro de pagos) todavía la manda como depositAmount: se guarda igual,
+    // como pago sin forma de pago, para no perderla.
+    if (data.depositAmount != null && data.paymentAmount !== undefined) {
+      throw new BadRequestException(
+        'Mandá la seña solo como paymentAmount (depositAmount ya no se usa).',
+      );
+    }
+    const firstPayment =
+      this.initialPayment(data) ??
+      (data.depositAmount
+        ? { amount: data.depositAmount, method: null }
+        : null);
     const wanted = this.aggregate(data.items);
     const productIds = [...wanted.keys()];
 
@@ -309,7 +388,12 @@ export class RentalsService {
         // se usa el precio vigente del producto en el catálogo.
         const priceFor = (item: RentalItemDto) => item.unitPrice ?? Number(byId.get(item.productId)!.pricePerDay);
         const itemsSubtotal = data.items.reduce((sum, item) => sum + priceFor(item) * item.quantity, 0);
-        this.assertDeposit(data.depositAmount, itemsSubtotal + shippingPrice);
+        if (firstPayment)
+          assertPaymentFits(
+            itemsSubtotal + shippingPrice,
+            0,
+            firstPayment.amount,
+          );
 
         const created = await tx.rental.create({
           data: {
@@ -321,7 +405,6 @@ export class RentalsService {
             returnDate,
             totalPrice: itemsSubtotal + shippingPrice,
             shippingPrice,
-            depositAmount: data.depositAmount ?? null,
             cityId: data.cityId ?? null,
             ...delivery,
             items: {
@@ -333,6 +416,18 @@ export class RentalsService {
                 ...this.externalFields(item),
               })),
             },
+            ...(firstPayment
+              ? {
+                  payments: {
+                    create: {
+                      amount: firstPayment.amount,
+                      method: firstPayment.method,
+                      paidAt: parsePaidAt(undefined, paraguayTodayIndex()),
+                      createdById: createdById ?? null,
+                    },
+                  },
+                }
+              : {}),
           },
           include: RENTAL_INCLUDE,
         });
@@ -367,7 +462,7 @@ export class RentalsService {
       ...pagination,
     });
     const today = paraguayTodayIndex();
-    return rentals.map((r) => ({ ...r, ...derivePhase(r, today) }));
+    return rentals.map((r) => this.withPhase(r, today));
   }
 
   /** Unidades libres por producto en un rango, opcionalmente sin contar un alquiler (el que se está editando). */
@@ -387,6 +482,8 @@ export class RentalsService {
   // ---------------------------------------------------------------- editar
 
   async update(id: number, data: UpdateRentalDto) {
+    if (data.depositAmount !== undefined)
+      throw new BadRequestException(OLD_PANEL_DEPOSIT);
     const touchesSchedule = data.eventDate !== undefined || data.returnDate !== undefined || data.items !== undefined;
     const touchesCity = data.cityId !== undefined;
     // El admin puede cargar el envío real a mano (shippingPrice): tiene
@@ -403,6 +500,8 @@ export class RentalsService {
 
     const updated = await this.prisma.$transaction(
       async (tx) => {
+        // Bloqueado: un pago que llegue mientras tanto espera a que termine este cambio de total.
+        await this.lockRental(tx, id);
         const current = await tx.rental.findUnique({ where: { id }, include: { items: true } });
         if (!current) throw new NotFoundException(`El alquiler con ID ${id} no existe.`);
         this.assertWindows(data, current);
@@ -492,12 +591,13 @@ export class RentalsService {
           update.totalPrice = itemsSubtotal + shippingPrice;
         }
 
-        // La seña se valida contra el total que queda DESPUÉS de este cambio:
-        // bajar el total por debajo de la seña ya cobrada también se rechaza.
-        if (data.depositAmount !== undefined) update.depositAmount = data.depositAmount;
-        const finalDeposit = data.depositAmount !== undefined ? data.depositAmount : current.depositAmount;
-        const finalTotal = update.totalPrice !== undefined ? Number(update.totalPrice) : Number(current.totalPrice);
-        this.assertDeposit(finalDeposit, finalTotal);
+        // Bajar el total por debajo de lo que el cliente ya pagó se rechaza.
+        if (update.totalPrice !== undefined) {
+          assertTotalCoversPaid(
+            Number(update.totalPrice),
+            await this.paidSoFar(tx, id),
+          );
+        }
 
         return tx.rental.update({ where: { id }, data: update, include: RENTAL_INCLUDE });
       },
@@ -549,10 +649,25 @@ export class RentalsService {
 
   /**
    * El cliente aceptó el presupuesto: pasa a alquiler y reserva el stock.
-   * depositAmount: la seña que pagó para confirmar (undefined = no se toca).
+   * Con paymentAmount registra el pago que hizo para confirmar (la seña).
    */
-  confirm(id: number, depositAmount?: number | null) {
-    return this.activate(id, ['PRESUPUESTO'], depositAmount);
+  confirm(
+    id: number,
+    data: {
+      depositAmount?: number | null;
+      paymentAmount?: number;
+      paymentMethod?: PaymentMethod;
+    } = {},
+    createdById?: number,
+  ) {
+    if (data.depositAmount !== undefined)
+      throw new BadRequestException(OLD_PANEL_DEPOSIT);
+    const payment = this.initialPayment(data);
+    return this.activate(
+      id,
+      ['PRESUPUESTO'],
+      payment ? { ...payment, createdById } : undefined,
+    );
   }
 
   /**
@@ -563,6 +678,14 @@ export class RentalsService {
    */
   async deleteQuote(id: number) {
     await this.prisma.$transaction(async (tx) => {
+      // Borrarlo borraría sus pagos: lo cobrado no puede desaparecer así.
+      await this.lockRental(tx, id);
+      const paid = await this.paidSoFar(tx, id);
+      if (paid > 0) {
+        throw new ConflictException(
+          `Este presupuesto tiene pagos registrados (${formatGs(paid)}) y no se puede descartar sin perder ese registro. Confirmalo (y anulalo si el cliente desistió: lo pagado queda como cobrado), o pedile al dueño que borre los pagos si fueron un error.`,
+        );
+      }
       // Primero el pedido (al borrar el alquiler, su rentalId pasa a null y ya no se encuentra).
       await tx.checkoutIntent.updateMany({
         where: { rentalId: id, rental: { status: 'PRESUPUESTO' } },
@@ -578,9 +701,14 @@ export class RentalsService {
   }
 
   /** Pasa a ACTIVO desde alguno de los estados permitidos, comprobando que las unidades sigan libres. */
-  private async activate(id: number, from: string[], depositAmount?: number | null) {
+  private async activate(
+    id: number,
+    from: string[],
+    payment?: { amount: number; method: PaymentMethod; createdById?: number },
+  ) {
     const activated = await this.prisma.$transaction(
       async (tx) => {
+        await this.lockRental(tx, id);
         const current = await tx.rental.findUnique({ where: { id }, include: { items: true } });
         if (!current) throw new NotFoundException(`El alquiler con ID ${id} no existe.`);
         if (current.status === 'ACTIVO') return tx.rental.findUniqueOrThrow({ where: { id }, include: RENTAL_INCLUDE });
@@ -606,7 +734,12 @@ export class RentalsService {
           }
         }
         await this.availability.assertCanFit(tx, wanted, products, current.eventDate, current.returnDate, id);
-        if (depositAmount !== undefined) this.assertDeposit(depositAmount, Number(current.totalPrice));
+        if (payment)
+          assertPaymentFits(
+            Number(current.totalPrice),
+            await this.paidSoFar(tx, id),
+            payment.amount,
+          );
 
         return tx.rental.update({
           where: { id },
@@ -614,7 +747,18 @@ export class RentalsService {
             status: 'ACTIVO',
             returnedAt: null,
             cancelledAt: null,
-            ...(depositAmount !== undefined ? { depositAmount } : {}),
+            ...(payment
+              ? {
+                  payments: {
+                    create: {
+                      amount: payment.amount,
+                      method: payment.method,
+                      paidAt: parsePaidAt(undefined, paraguayTodayIndex()),
+                      createdById: payment.createdById ?? null,
+                    },
+                  },
+                }
+              : {}),
           },
           include: RENTAL_INCLUDE,
         });
@@ -622,5 +766,79 @@ export class RentalsService {
       { timeout: 15000 },
     );
     return this.withPhase(activated);
+  }
+
+  // ----------------------------------------------------------------- pagos
+
+  /**
+   * Registra un pago del cliente. Lo pagado nunca supera el total, y un
+   * alquiler anulado ya no recibe pagos (lo que pagó queda como cobrado).
+   */
+  async addPayment(
+    rentalId: number,
+    data: CreatePaymentDto,
+    createdById?: number,
+  ) {
+    const note = data.note?.trim() || null;
+    if (note) {
+      const bad = findUnprintable(note);
+      if (bad.length > 0) {
+        throw new BadRequestException(
+          `La nota del pago tiene caracteres que no se pueden guardar (${bad.join(' ')}). Usá solo letras, números y signos comunes.`,
+        );
+      }
+    }
+    const paidAt = parsePaidAt(data.paidAt, paraguayTodayIndex());
+
+    const rental = await this.prisma.$transaction(async (tx) => {
+      await this.lockRental(tx, rentalId);
+      const current = await tx.rental.findUnique({
+        where: { id: rentalId },
+        select: { status: true, totalPrice: true },
+      });
+      if (!current)
+        throw new NotFoundException(
+          `El alquiler con ID ${rentalId} no existe.`,
+        );
+      if (current.status === 'CANCELADO') {
+        throw new ConflictException(
+          'Este alquiler está anulado: lo que pagó queda como cobrado y no se registran pagos nuevos. Si se anuló por error, reabrilo primero.',
+        );
+      }
+      assertPaymentFits(
+        Number(current.totalPrice),
+        await this.paidSoFar(tx, rentalId),
+        data.amount,
+      );
+      await tx.payment.create({
+        data: {
+          rentalId,
+          amount: data.amount,
+          method: data.method,
+          paidAt,
+          note,
+          createdById: createdById ?? null,
+        },
+      });
+      return tx.rental.findUniqueOrThrow({
+        where: { id: rentalId },
+        include: RENTAL_INCLUDE,
+      });
+    });
+    return this.withPhase(rental);
+  }
+
+  /** Borra un pago cargado por error (solo el dueño: lo controla el controlador). */
+  async deletePayment(rentalId: number, paymentId: number) {
+    const result = await this.prisma.payment.deleteMany({
+      where: { id: paymentId, rentalId },
+    });
+    if (result.count === 0) {
+      await this.findOneOrFail(rentalId); // 404 si el alquiler no existe
+      throw new NotFoundException(
+        'Ese pago no existe (puede que ya lo hayan borrado).',
+      );
+    }
+    return this.withPhase(await this.findOneOrFail(rentalId));
   }
 }

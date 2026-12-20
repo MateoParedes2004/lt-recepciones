@@ -3,6 +3,7 @@ import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
@@ -16,6 +17,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { cleanLabel, emptyToNull, trimString } from '../../common/trim';
+import { PAYMENT_METHODS, type PaymentMethod } from '../payments';
 
 // AAAA-MM-DD puro, opcionalmente con la medianoche UTC exacta que produce
 // `new Date(...).toISOString()` (el panel siempre manda esa forma). Todo el
@@ -116,8 +118,11 @@ export class CreateRentalDto {
   @Max(1_000_000_000)
   shippingPrice?: number;
 
-  // Seña que ya pagó el cliente, en Guaraníes enteros. null = quitarla (al
-  // editar). El servidor comprueba que no supere el total del alquiler.
+  // OBSOLETO: la seña ahora es un pago (paymentAmount + paymentMethod). Se
+  // sigue aceptando AL CREAR solo por si un panel viejo quedó abierto durante
+  // el deploy (se guarda como pago sin forma de pago); al editar o confirmar se
+  // rechaza con un aviso para recargar la página. Se quita junto con la
+  // columna Rental.depositAmount.
   @IsOptional()
   @IsInt({
     message: 'La seña tiene que ser un monto en guaraníes, sin decimales.',
@@ -125,6 +130,22 @@ export class CreateRentalDto {
   @Min(0, { message: 'La seña no puede ser negativa.' })
   @Max(1_000_000_000)
   depositAmount?: number | null;
+
+  // Seña (o pago) que hizo el cliente al reservar o al confirmar el
+  // presupuesto: se registra como su primer pago. Va con su forma de pago.
+  @IsOptional()
+  @IsInt({
+    message: 'La seña tiene que ser un monto en guaraníes, sin decimales.',
+  })
+  @Min(1, { message: 'La seña tiene que ser mayor que cero (o no mandarla).' })
+  @Max(1_000_000_000)
+  paymentAmount?: number;
+
+  @IsOptional()
+  @IsIn(PAYMENT_METHODS, {
+    message: 'La forma de pago tiene que ser efectivo o transferencia.',
+  })
+  paymentMethod?: PaymentMethod;
 
   // Lugar exacto de entrega (ver el schema). Latitud y longitud van juntas;
   // null = quitar la ubicación al editar. Los km se calculan con

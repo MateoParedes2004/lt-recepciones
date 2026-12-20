@@ -7,7 +7,7 @@ import { apiFetch, readApiError } from "../../lib/api";
 import { formatInvoiceNumber, sharePdf } from "../../lib/invoice";
 import { useToast } from "./ToastProvider";
 import InvoiceFormModal from "./InvoiceFormModal";
-import type { Product, Rental, City, RentalPhase, CheckoutIntent, ShippingSettings, InvoiceSettingsView, LocateResult } from "../../types";
+import type { Product, Rental, City, RentalPhase, PaymentMethod, CheckoutIntent, ShippingSettings, InvoiceSettingsView, LocateResult } from "../../types";
 import { quoteShipping } from "../../lib/shipping";
 import { MAX_COLOR_LENGTH, acceptsColor, describeWithColor } from "../../lib/manteles";
 import { extractLink, formatKm, isSafeLink, mapsDirectionsUrl, mapsPointUrl } from "../../lib/maps";
@@ -15,6 +15,8 @@ import { BUSINESS, toWhatsappNumber, whatsappLinkTo } from "../../lib/site";
 import RentalsCalendar from "./RentalsCalendar";
 import ProductCombobox, { type ComboboxOption } from "./ProductCombobox";
 import PendingOrdersPanel from "./PendingOrdersPanel";
+import PaymentsModal, { PaymentMethodPicker } from "./PaymentsModal";
+import { balanceOf, paidOf, paidPercent, hasPendingBalance } from "../../lib/payments";
 
 const formatPYG = (amount: number) => `Gs. ${amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
 const normalize = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
@@ -44,10 +46,11 @@ const hasExternalText = (item: RentalFormItem) => !!(item.extSupplier.trim() || 
 interface DeliveryPoint { lat: number; lng: number; km: number | null; method?: LocateResult["method"]; durationMinutes?: number | null; provider?: string | null; warning?: string | null }
 // deliveryInput = lo que se pegó (link o coordenadas); delivery = el punto ya
 // leído. Si se cambia el texto, el punto se descarta hasta volver a calcular.
-// deposit: seña pagada en Gs. como texto del <input> ("" = sin registrar).
-interface RentalForm { clientName: string; clientPhone: string; cityId: string; shippingPrice: number | string; deposit: string; eventDate: string; returnDate: string; items: RentalFormItem[]; deliveryInput: string; deliveryAddress: string; delivery: DeliveryPoint | null; deliveryFrom: string; deliveryTo: string; pickupFrom: string; pickupTo: string; notes: string }
+// deposit/depositMethod: seña pagada al crear (Gs. como texto del <input>, "" = sin seña)
+// y cómo la pagó; se guarda como el primer pago. Al editar no se usan: los pagos van por "Ver pagos" o "Registrar pago".
+interface RentalForm { clientName: string; clientPhone: string; cityId: string; shippingPrice: number | string; deposit: string; depositMethod: PaymentMethod | null; eventDate: string; returnDate: string; items: RentalFormItem[]; deliveryInput: string; deliveryAddress: string; delivery: DeliveryPoint | null; deliveryFrom: string; deliveryTo: string; pickupFrom: string; pickupTo: string; notes: string }
 
-const EMPTY_FORM: RentalForm = { clientName: "", clientPhone: "", cityId: "", shippingPrice: "", deposit: "", eventDate: "", returnDate: "", items: [{ productId: "", quantity: 1, unitPrice: "", color: "", ...NO_EXTERNAL }], deliveryInput: "", deliveryAddress: "", delivery: null, deliveryFrom: "", deliveryTo: "", pickupFrom: "", pickupTo: "", notes: "" };
+const EMPTY_FORM: RentalForm = { clientName: "", clientPhone: "", cityId: "", shippingPrice: "", deposit: "", depositMethod: null, eventDate: "", returnDate: "", items: [{ productId: "", quantity: 1, unitPrice: "", color: "", ...NO_EXTERNAL }], deliveryInput: "", deliveryAddress: "", delivery: null, deliveryFrom: "", deliveryTo: "", pickupFrom: "", pickupTo: "", notes: "" };
 
 // La ubicación guardada de un alquiler, como la espera el formulario.
 const deliveryFormFields = (r: Rental): Pick<RentalForm, "deliveryInput" | "deliveryAddress" | "delivery" | "deliveryFrom" | "deliveryTo" | "pickupFrom" | "pickupTo" | "notes"> => {
@@ -69,8 +72,9 @@ const deliveryFormFields = (r: Rental): Pick<RentalForm, "deliveryInput" | "deli
 interface StockHolder { rentalId: number; clientName: string; quantity: number; eventDate: string; returnDate: string; phase: RentalPhase; daysOverdue: number }
 
 // Filtros por etapa de la pestaña Alquileres (los presupuestos tienen la suya).
-// El orden es el de las pastillas en pantalla.
-type PhaseFilter = "TODOS" | RentalPhase;
+// El orden es el de las pastillas en pantalla. "SALDO": confirmados (vigentes
+// o devueltos) a los que les falta pagar algo.
+type PhaseFilter = "TODOS" | RentalPhase | "SALDO";
 const FILTERS: { key: PhaseFilter; label: string }[] = [
   { key: "TODOS", label: "Todos" },
   { key: "ATRASADO", label: "Atrasados" },
@@ -78,6 +82,7 @@ const FILTERS: { key: PhaseFilter; label: string }[] = [
   { key: "RESERVADO", label: "Reservados" },
   { key: "DEVUELTO", label: "Devueltos" },
   { key: "CANCELADO", label: "Anulados" },
+  { key: "SALDO", label: "Con saldo pendiente" },
 ];
 
 // Lo que necesita atención va primero: atrasados, en uso, próximos por fecha,
@@ -105,17 +110,15 @@ function PhaseBadge({ rental }: { rental: Rental }) {
   }
 }
 
-// Seña: lo que se escribe en el campo ("" = sin registrar) y su valor en Gs. enteros.
+// Seña: lo que se escribe en el campo ("" = sin seña) y su valor en Gs. enteros.
 const depositValue = (text: string): number | null => (text.trim() === "" ? null : Math.round(Number(text)));
-const depositText = (amount: number | null | undefined) => (amount == null ? "" : String(amount));
-// El guaraní no tiene centavos: si un total quedó con decimales (precio cargado así),
-// pagar su parte entera ya es "pagado completo".
-const isFullyPaid = (deposit: number, total: number) => total - deposit < 1;
-// Porcentaje pagado, sin redondear para arriba: 99,6 % no es "100 %" (falta plata).
-const paidPercent = (deposit: number, total: number) => (isFullyPaid(deposit, total) ? 100 : Math.floor((deposit / total) * 100));
 
-/** Seña en Gs. y en % del total, enlazados: escribir uno calcula el otro. */
-function DepositFields({ total, value, onChange, idPrefix }: { total: number; value: string; onChange: (text: string) => void; idPrefix: string }) {
+/**
+ * Seña en Gs. y en % del total, enlazados: escribir uno calcula el otro.
+ * forBalance: el alquiler ya tiene pagos y "total" es lo que falta cobrar
+ * (sin porcentajes: serían del saldo, no del alquiler, y confundirían).
+ */
+function DepositFields({ total, value, onChange, idPrefix, forBalance = false }: { total: number; value: string; onChange: (text: string) => void; idPrefix: string; forBalance?: boolean }) {
   const amount = depositValue(value);
   const valid = amount !== null && Number.isFinite(amount);
   const pct = valid && total > 0 ? Math.round((amount / total) * 100) : null;
@@ -133,56 +136,81 @@ function DepositFields({ total, value, onChange, idPrefix }: { total: number; va
           <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">Gs.</span>
           <input
             id={`${idPrefix}-gs`} type="number" min="0" step="1" inputMode="numeric" placeholder="0"
-            aria-label="Seña pagada en guaraníes"
-            // Un texto que no es número (ej. "1e") llega como "": no se toma como "sin seña",
-            // que al guardar la borraría sin avisar; queda el último monto válido.
+            aria-label={forBalance ? "Pago en guaraníes" : "Seña pagada en guaraníes"}
+            // Un texto que no es número (ej. "1e") llega como "": no se toma como "sin seña"; queda el último monto válido.
             value={value} onChange={(e) => { if (!e.target.validity.badInput) onChange(e.target.value); }}
             className={`w-full pl-10 pr-2 py-2 border rounded-xl text-slate-900 bg-white ${over ? "border-red-300" : ""}`}
           />
         </div>
-        <div className="relative w-24">
-          <input
-            type="number" min="0" max="100" step="1" inputMode="numeric" placeholder="0" disabled={total <= 0}
-            aria-label="Seña en porcentaje del total"
-            value={pct ?? ""} onChange={(e) => setPercent(e.target.value)}
-            className="w-full pl-3 pr-7 py-2 border rounded-xl text-slate-900 bg-white disabled:bg-slate-100"
-          />
-          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">%</span>
-        </div>
-        {total > 0 && [30, 50].map((p) => (
+        {!forBalance && (
+          <div className="relative w-24">
+            <input
+              type="number" min="0" max="100" step="1" inputMode="numeric" placeholder="0" disabled={total <= 0}
+              aria-label="Seña en porcentaje del total"
+              value={pct ?? ""} onChange={(e) => setPercent(e.target.value)}
+              className="w-full pl-3 pr-7 py-2 border rounded-xl text-slate-900 bg-white disabled:bg-slate-100"
+            />
+            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">%</span>
+          </div>
+        )}
+        {!forBalance && total > 0 && [30, 50].map((p) => (
           <button key={p} type="button" onClick={() => setPercent(String(p))} className="px-2.5 py-1.5 rounded-lg bg-white border border-[#004080]/20 text-xs font-bold text-[#004080] hover:bg-[#d5e4f2] cursor-pointer">{p}%</button>
         ))}
         {total > 0 && (
-          <button type="button" onClick={() => onChange(String(Math.floor(total)))} className="px-2.5 py-1.5 rounded-lg bg-white border border-[#004080]/20 text-xs font-bold text-[#004080] hover:bg-[#d5e4f2] cursor-pointer">Pagó todo</button>
+          <button type="button" onClick={() => onChange(String(Math.floor(total)))} className="px-2.5 py-1.5 rounded-lg bg-white border border-[#004080]/20 text-xs font-bold text-[#004080] hover:bg-[#d5e4f2] cursor-pointer">{forBalance ? "Saldo completo" : "Pagó todo"}</button>
         )}
       </div>
       {over ? (
-        <p role="alert" className="mt-1.5 text-xs font-medium text-red-600">La seña no puede ser mayor que el total ({formatPYG(Math.round(total))}).</p>
-      ) : valid && amount > 0 && total > 0 ? (
+        <p role="alert" className="mt-1.5 text-xs font-medium text-red-600">
+          {forBalance ? `El pago no puede ser mayor que lo que falta (${formatPYG(Math.floor(total))}).` : `La seña no puede ser mayor que el total (${formatPYG(Math.round(total))}).`}
+        </p>
+      ) : valid && amount > 0 && total > 0 && !forBalance ? (
         <p className="mt-1.5 text-xs text-slate-600">
-          {isFullyPaid(amount, total) ? "Pagado completo." : <>Pagó el {paidPercent(amount, total)}% · falta <b>{formatPYG(Math.round(total - amount))}</b></>}
+          {balanceOf(total, amount) === 0 ? "Pagado completo." : <>Pagó el {paidPercent(amount, total)}% · falta <b>{formatPYG(balanceOf(total, amount))}</b></>}
         </p>
       ) : null}
     </div>
   );
 }
 
-/** En la lista: cuánto de la seña ya pagó el cliente. */
-function DepositInfo({ rental }: { rental: Rental }) {
+/** En la lista: cuánto pagó el cliente (suma de sus pagos) y el botón para ver o registrar pagos. */
+function PaymentInfo({ rental, onOpen }: { rental: Rental; onOpen: () => void }) {
   const total = Number(rental.totalPrice) || 0;
-  const deposit = rental.depositAmount;
-  if (deposit == null || total <= 0) {
-    return rental.status === "ACTIVO" ? <p className="mt-1.5 text-xs font-normal text-slate-400">Sin seña registrada</p> : null;
+  const paid = paidOf(rental);
+  const count = rental.payments?.length ?? 0;
+  const cancelled = rental.status === "CANCELADO";
+  // Anulado sin pagos: no hay nada que mostrar ni cobrar. Presupuesto sin pagos: la seña se carga al confirmarlo.
+  if ((cancelled || rental.status === "PRESUPUESTO") && paid <= 0) return null;
+  const pct = paidPercent(paid, total);
+  const button = (
+    <button type="button" onClick={onOpen} className="mt-1 text-[11px] font-bold text-[#004080] hover:underline cursor-pointer">
+      {count > 0 ? `Ver pagos (${count})` : "Registrar pago"}
+    </button>
+  );
+  if (cancelled) {
+    return (
+      <div className="mt-1.5 w-36 text-[11px] leading-snug">
+        <p className="font-bold text-slate-500">Seña retenida {formatPYG(paid)}</p>
+        {button}
+      </div>
+    );
   }
-  const pct = paidPercent(deposit, total);
-  const muted = rental.status === "CANCELADO";
+  if (paid <= 0 || total <= 0) {
+    return (
+      <div className="mt-1.5 w-36">
+        <p className="text-xs font-normal text-slate-400">Sin pagos registrados</p>
+        {button}
+      </div>
+    );
+  }
   return (
-    <div className={`mt-1.5 w-36 ${muted ? "opacity-60" : ""}`} title={`Seña: ${formatPYG(Math.round(deposit))} de ${formatPYG(Math.round(total))}`}>
-      <p className={`text-xs font-bold ${pct >= 100 ? "text-emerald-700" : "text-[#004080]"}`}>{pct >= 100 ? "Pagado 100%" : `Seña ${pct}%`}</p>
+    <div className="mt-1.5 w-36" title={`Pagado: ${formatPYG(paid)} de ${formatPYG(Math.round(total))}`}>
+      <p className={`text-xs font-bold ${pct >= 100 ? "text-emerald-700" : "text-[#004080]"}`}>{pct >= 100 ? "Pagado 100%" : `Pagó ${pct}%`}</p>
       <div className="mt-1 h-1.5 rounded-full bg-slate-200 overflow-hidden" role="img" aria-label={`Pagó el ${pct}% del total`}>
         <div className={`h-full rounded-full ${pct >= 100 ? "bg-emerald-500" : "bg-[#004080]"}`} style={{ width: `${pct}%` }} />
       </div>
-      {pct < 100 && <p className="mt-1 text-[11px] font-normal text-slate-500">Falta {formatPYG(Math.round(total - deposit))}</p>}
+      {pct < 100 && <p className="mt-1 text-[11px] font-normal text-slate-500">Falta {formatPYG(balanceOf(total, paid))}</p>}
+      {button}
     </div>
   );
 }
@@ -223,7 +251,7 @@ function ExternalInfo({ rental }: { rental: Rental }) {
 // Solo cuentan al montarse: el panel cambia la key para volver a aplicarlos.
 // mode: "rentals" muestra solo lo confirmado (y su historial); "quotes", los
 // presupuestos sin confirmar y los pedidos por WhatsApp. El formulario es el mismo.
-export default function RentalsTab({ rentals: allRentals, products, cities, shippingSettings, pendingOrders, fetchData, isLoadingData, mode = "rentals", initialSearch = "", initialView = "lista", startWithNewForm = false }: { rentals: Rental[], products: Product[], cities: City[], shippingSettings: ShippingSettings | null, pendingOrders: CheckoutIntent[], fetchData: () => void, isLoadingData: boolean, mode?: "rentals" | "quotes", initialSearch?: string, initialView?: "lista" | "calendario", startWithNewForm?: boolean }) {
+export default function RentalsTab({ rentals: allRentals, products, cities, shippingSettings, pendingOrders, fetchData, isLoadingData, mode = "rentals", initialSearch = "", initialView = "lista", startWithNewForm = false, canDeletePayments = false }: { rentals: Rental[], products: Product[], cities: City[], shippingSettings: ShippingSettings | null, pendingOrders: CheckoutIntent[], fetchData: () => void, isLoadingData: boolean, mode?: "rentals" | "quotes", initialSearch?: string, initialView?: "lista" | "calendario", startWithNewForm?: boolean, canDeletePayments?: boolean }) {
   const quotesMode = mode === "quotes";
   // Los de esta pestaña. El formulario de edición busca en todos (allRentals):
   // al confirmar o pasar a presupuesto, el alquiler cambia de pestaña.
@@ -274,14 +302,20 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
   // Presupuesto que se está confirmando (ventana con la seña) y la seña escrita.
   const [confirmingQuote, setConfirmingQuote] = useState<Rental | null>(null);
   const [confirmDeposit, setConfirmDeposit] = useState("");
+  const [confirmMethod, setConfirmMethod] = useState<PaymentMethod | null>(null);
+  // Alquiler con la ventana de pagos abierta (lista y registrar un pago).
+  const [paymentsRental, setPaymentsRental] = useState<Rental | null>(null);
   const [isConfirming, setIsConfirming] = useState(false);
   // Productos de los que faltan unidades PROPIAS para confirmar ese presupuesto (se calcula al abrir la ventana).
   const [confirmShort, setConfirmShort] = useState<{ rentalId: number; items: Shortage[] } | null>(null);
 
   const phaseOf = (r: Rental): RentalPhase => r.phase ?? (r.status === "ACTIVO" ? "EN_USO" : r.status);
   const counts = useMemo(() => {
-    const c: Record<PhaseFilter, number> = { TODOS: rentals.length, PRESUPUESTO: 0, ATRASADO: 0, EN_USO: 0, RESERVADO: 0, DEVUELTO: 0, CANCELADO: 0 };
-    for (const r of rentals) c[r.phase ?? (r.status === "ACTIVO" ? "EN_USO" : r.status)] += 1;
+    const c: Record<PhaseFilter, number> = { TODOS: rentals.length, PRESUPUESTO: 0, ATRASADO: 0, EN_USO: 0, RESERVADO: 0, DEVUELTO: 0, CANCELADO: 0, SALDO: 0 };
+    for (const r of rentals) {
+      c[r.phase ?? (r.status === "ACTIVO" ? "EN_USO" : r.status)] += 1;
+      if (hasPendingBalance(r)) c.SALDO += 1;
+    }
     return c;
   }, [rentals]);
 
@@ -289,7 +323,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
     const term = searchRental.toLowerCase();
     return rentals
       .filter((r) => r.clientName.toLowerCase().includes(term))
-      .filter((r) => phaseFilter === "TODOS" || (r.phase ?? (r.status === "ACTIVO" ? "EN_USO" : r.status)) === phaseFilter)
+      .filter((r) => phaseFilter === "TODOS" || (phaseFilter === "SALDO" ? hasPendingBalance(r) : (r.phase ?? (r.status === "ACTIVO" ? "EN_USO" : r.status)) === phaseFilter))
       .sort((a, b) => {
         const pa = PHASE_ORDER[a.phase ?? (a.status === "ACTIVO" ? "EN_USO" : a.status)];
         const pb = PHASE_ORDER[b.phase ?? (b.status === "ACTIVO" ? "EN_USO" : b.status)];
@@ -350,7 +384,8 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
       clientPhone: r.clientPhone ?? "",
       cityId: r.cityId ? String(r.cityId) : "",
       shippingPrice: r.shippingPrice ?? 0,
-      deposit: depositText(r.depositAmount),
+      deposit: "",
+      depositMethod: null,
       eventDate: toInputDate(r.eventDate),
       returnDate: toInputDate(r.returnDate),
       items: withShortage(r.items.map((i) => ({ productId: String(i.productId), quantity: i.quantity, unitPrice: i.unitPrice ?? i.product?.pricePerDay ?? 0, color: i.color ?? "",
@@ -388,6 +423,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
       cityId: matchedCity ? String(matchedCity.id) : "",
       shippingPrice: matchedCity ? matchedCity.price : "",
       deposit: "",
+      depositMethod: null,
       eventDate: intent.eventDate ? toInputDate(intent.eventDate) : "",
       returnDate: intent.returnDate ? toInputDate(intent.returnDate) : "",
       items: items.length > 0 ? items : [{ productId: "", quantity: 1, unitPrice: "", color: "", ...NO_EXTERNAL }],
@@ -575,13 +611,24 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
       return;
     }
 
-    const deposit = depositValue(rentalForm.deposit);
+    // Seña (solo al crear): queda como el primer pago, con su forma de pago.
+    const deposit = editingId === null ? depositValue(rentalForm.deposit) : null;
     if (deposit !== null && !(deposit >= 0)) {
       toast.error("La seña tiene que ser un monto en guaraníes (o dejala vacía).");
       return;
     }
     if (deposit !== null && deposit > formTotal.total) {
       toast.error(`La seña (${formatPYG(deposit)}) no puede ser mayor que el total (${formatPYG(formTotal.total)}).`);
+      return;
+    }
+    if (deposit && !rentalForm.depositMethod) {
+      toast.error("Elegí cómo pagó la seña: efectivo o transferencia.");
+      return;
+    }
+    // Al editar: el total no puede quedar por debajo de lo que ya pagó (el servidor también lo frena).
+    const alreadyPaid = editingRental ? paidOf(editingRental) : 0;
+    if (editingRental && alreadyPaid > formTotal.total) {
+      toast.error(`El total (${formatPYG(formTotal.total)}) no puede quedar por debajo de lo que ya pagó el cliente (${formatPYG(alreadyPaid)}). Si fue un pago cargado de más, el dueño lo puede borrar en "Ver pagos".`);
       return;
     }
 
@@ -650,10 +697,9 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
         // Notas internas: solo se mandan si hay texto o si se borró una que existía (igual que la seña,
         // para que un servidor todavía sin actualizar siga aceptando los pedidos que no las usan).
         ...(rentalForm.notes.trim() || editingRental?.notes ? { notes: rentalForm.notes.trim() || null } : {}),
-        // La seña solo se manda si cambió (al crear: si se cargó). Así, si Vercel
-        // publica antes que Render, el servidor viejo —que rechaza campos que no
-        // conoce— sigue aceptando todo lo que no toque la seña.
-        ...(deposit !== (editingRental?.depositAmount ?? null) ? { depositAmount: deposit } : {}),
+        // La seña (solo al crear) se manda únicamente si se cargó: un alquiler sin seña
+        // no depende de que el servidor ya conozca los pagos.
+        ...(deposit && rentalForm.depositMethod ? { paymentAmount: deposit, paymentMethod: rentalForm.depositMethod } : {}),
       };
       const schedule = scheduleLocked ? {} : {
         eventDate: new Date(rentalForm.eventDate).toISOString(),
@@ -719,7 +765,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
     const invoiceWarning = invoice ? `\n\nOjo: tiene la factura ${formatInvoiceNumber(invoice)}. Anulala aparte en Factura Electrónica (hasta 48 h después de emitida).` : "";
     const texts = {
       return: { confirm: "¿Confirmás que el cliente devolvió todos los productos? Las unidades quedan libres de nuevo.", ok: "Devolución registrada: las unidades quedaron libres.", fail: "No se pudo registrar la devolución" },
-      cancel: { confirm: `¿Anular el alquiler de ${r.clientName}? Las unidades reservadas quedan libres y el alquiler deja de contar en las estadísticas.${invoiceWarning}`, ok: "Alquiler anulado: las unidades quedaron libres.", fail: "No se pudo anular el alquiler" },
+      cancel: { confirm: `¿Anular el alquiler de ${r.clientName}? Las unidades reservadas quedan libres y el alquiler deja de contar en las estadísticas.${paidOf(r) > 0 ? ` Lo que pagó (${formatPYG(paidOf(r))}) queda como cobrado: la seña no se devuelve.` : ""}${invoiceWarning}`, ok: "Alquiler anulado: las unidades quedaron libres.", fail: "No se pudo anular el alquiler" },
       reopen: { confirm: `¿Reabrir el alquiler de ${r.clientName}? Vuelve a ocupar sus unidades (se comprueba que sigan libres).`, ok: "Alquiler reabierto.", fail: "No se pudo reabrir el alquiler" },
       discard: { confirm: `¿Descartar el presupuesto de ${r.clientName}? Se borra definitivamente.`, ok: "Presupuesto descartado.", fail: "No se pudo descartar el presupuesto" },
     }[action];
@@ -735,10 +781,12 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
     } catch { toast.error("Error de conexión. Revisá tu internet e intentá de nuevo."); }
   };
 
-  // Confirmar un presupuesto: ventana propia para registrar la seña que pagó el cliente.
+  // Confirmar un presupuesto: ventana propia para registrar la seña que pagó el cliente
+  // (queda como un pago más; lo que ya pagó antes se muestra, no se vuelve a cargar).
   const openConfirmQuote = (r: Rental) => {
     setConfirmingQuote(r);
-    setConfirmDeposit(depositText(r.depositAmount));
+    setConfirmDeposit("");
+    setConfirmMethod(null);
     setConfirmShort(null);
     void checkShortage(r);
   };
@@ -768,30 +816,32 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
     const shortages = confirmShortages;
     setConfirmingQuote(null);
     setConfirmDeposit("");
+    setConfirmMethod(null);
     openEditRental(quote, shortages);
     toast.info(`Marcamos ${shortages.reduce((n, s) => n + (s.needed - s.free), 0)} unidades como "de otra empresa". Completá a quién se las alquilás y el costo, guardá y después confirmá el presupuesto.`);
   };
-  const closeConfirmQuote = () => { if (!isConfirming) { setConfirmingQuote(null); setConfirmDeposit(""); setConfirmShort(null); } };
+  const closeConfirmQuote = () => { if (!isConfirming) { setConfirmingQuote(null); setConfirmDeposit(""); setConfirmMethod(null); setConfirmShort(null); } };
   const submitConfirmQuote = async (e: React.FormEvent) => {
     e.preventDefault();
     const r = confirmingQuote;
     if (!r || isConfirming) return;
     if (confirmShortages.length > 0) { toast.error("Faltan unidades propias para esas fechas: completalas con otra empresa o cambiá el presupuesto."); return; }
-    const total = Number(r.totalPrice) || 0;
+    const balance = balanceOf(Number(r.totalPrice) || 0, paidOf(r));
     const deposit = depositValue(confirmDeposit);
     if (deposit !== null && !(deposit >= 0)) { toast.error("La seña tiene que ser un monto en guaraníes (o dejala vacía)."); return; }
-    if (deposit !== null && deposit > total) { toast.error(`La seña (${formatPYG(deposit)}) no puede ser mayor que el total (${formatPYG(total)}).`); return; }
+    if (deposit !== null && deposit > balance) { toast.error(`La seña (${formatPYG(deposit)}) no puede ser mayor que lo que falta pagar (${formatPYG(balance)}).`); return; }
+    if (deposit && !confirmMethod) { toast.error("Elegí cómo pagó la seña: efectivo o transferencia."); return; }
     setIsConfirming(true);
     try {
-      // La seña solo viaja si cambió respecto de la que ya tenía el presupuesto.
-      const changed = deposit !== (r.depositAmount ?? null);
+      // El pago solo viaja si se cargó uno: confirmar sin seña no depende de que el servidor ya conozca los pagos.
       const res = await apiFetch(`/rentals/${r.id}/confirm`, {
         method: "PATCH",
-        ...(changed ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ depositAmount: deposit }) } : {}),
+        ...(deposit && confirmMethod ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paymentAmount: deposit, paymentMethod: confirmMethod }) } : {}),
       });
       if (res.ok) {
         setConfirmingQuote(null);
         setConfirmDeposit("");
+        setConfirmMethod(null);
         setConfirmShort(null);
         fetchData();
         toast.success("Presupuesto confirmado: pasó a Alquileres y el stock quedó reservado.");
@@ -986,7 +1036,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                   </td>
                   <td className="px-6 py-4">
                     <p className={`font-bold ${rental.status === "CANCELADO" ? "text-slate-400 line-through" : "text-slate-900"}`}>{formatPYG(Number(rental.totalPrice))}</p>
-                    <DepositInfo rental={rental} />
+                    <PaymentInfo rental={rental} onOpen={() => setPaymentsRental(rental)} />
                     <ExternalInfo rental={rental} />
                   </td>
                   <td className="px-6 py-4">
@@ -1396,12 +1446,27 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                   <div className="flex justify-between text-sm text-slate-600"><span>Subtotal productos</span><span>{formatPYG(formTotal.itemsSubtotal)}</span></div>
                   <div className="flex justify-between text-sm text-slate-600"><span>Envío</span><span>{formTotal.shipping > 0 ? formatPYG(formTotal.shipping) : "—"}</span></div>
                   <div className="flex justify-between text-base font-bold text-[#004080] pt-1 border-t border-[#004080]/15"><span>Total</span><span>{formatPYG(formTotal.total)}</span></div>
-                  <div className="pt-3">
-                    <label htmlFor="rental-deposit-gs" className="block text-sm font-medium text-slate-700 mb-1">
-                      Seña pagada <span className="font-normal text-slate-400">(opcional)</span>
-                    </label>
-                    <DepositFields idPrefix="rental-deposit" total={formTotal.total} value={rentalForm.deposit} onChange={(deposit) => setRentalForm({ ...rentalForm, deposit })} />
-                  </div>
+                  {editingRental ? (
+                    // Al editar, la seña ya no se toca acá: cada pago se registra (y se corrige) en "Ver pagos".
+                    <p className="pt-3 text-sm text-slate-600">
+                      Pagado <b className="tabular-nums">{formatPYG(paidOf(editingRental))}</b> de {formatPYG(formTotal.total)}
+                      {balanceOf(formTotal.total, paidOf(editingRental)) > 0 && <> · falta <b className="tabular-nums">{formatPYG(balanceOf(formTotal.total, paidOf(editingRental)))}</b></>}
+                      <span className="block text-xs text-slate-500 mt-0.5">Los pagos se registran desde «Ver pagos» o «Registrar pago», en la lista.</span>
+                    </p>
+                  ) : (
+                    <div className="pt-3">
+                      <label htmlFor="rental-deposit-gs" className="block text-sm font-medium text-slate-700 mb-1">
+                        Seña pagada <span className="font-normal text-slate-400">(opcional)</span>
+                      </label>
+                      <DepositFields idPrefix="rental-deposit" total={formTotal.total} value={rentalForm.deposit} onChange={(deposit) => setRentalForm({ ...rentalForm, deposit })} />
+                      {(depositValue(rentalForm.deposit) ?? 0) > 0 && (
+                        <div className="mt-2.5">
+                          <span id="rental-deposit-method-label" className="block text-sm font-medium text-slate-700 mb-1">¿Cómo pagó la seña?</span>
+                          <PaymentMethodPicker labelledBy="rental-deposit-method-label" value={rentalForm.depositMethod} onChange={(depositMethod) => setRentalForm({ ...rentalForm, depositMethod })} />
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </form>
             </div>
@@ -1462,12 +1527,35 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                   <button type="button" onClick={completeWithExternal} className="mt-2 text-sm font-bold text-white bg-[#004080] hover:bg-[#00294f] px-3 py-2 rounded-lg cursor-pointer">Completar con otra empresa</button>
                 </div>
               )}
-              <div>
-                <label htmlFor="confirm-deposit-gs" className="block text-sm font-medium text-slate-700 mb-1">
-                  Seña que pagó <span className="font-normal text-slate-400">(opcional, se puede cargar después)</span>
-                </label>
-                <DepositFields idPrefix="confirm-deposit" total={Number(confirmingQuote.totalPrice) || 0} value={confirmDeposit} onChange={setConfirmDeposit} />
-              </div>
+              {(() => {
+                const total = Number(confirmingQuote.totalPrice) || 0;
+                const paid = paidOf(confirmingQuote);
+                const balance = balanceOf(total, paid);
+                return (
+                  <div>
+                    {paid > 0 && (
+                      <p className="text-sm text-slate-600 mb-2">
+                        Ya pagó <b className="tabular-nums">{formatPYG(paid)}</b> de {formatPYG(Math.round(total))}
+                        {balance > 0 ? <> · falta <b className="tabular-nums">{formatPYG(balance)}</b></> : " · pagado completo."}
+                      </p>
+                    )}
+                    {balance > 0 && (
+                      <>
+                        <label htmlFor="confirm-deposit-gs" className="block text-sm font-medium text-slate-700 mb-1">
+                          {paid > 0 ? "Otro pago ahora" : "Seña que pagó"} <span className="font-normal text-slate-400">(opcional, se puede cargar después)</span>
+                        </label>
+                        <DepositFields idPrefix="confirm-deposit" total={paid > 0 ? balance : total} forBalance={paid > 0} value={confirmDeposit} onChange={setConfirmDeposit} />
+                        {(depositValue(confirmDeposit) ?? 0) > 0 && (
+                          <div className="mt-2.5">
+                            <span id="confirm-deposit-method-label" className="block text-sm font-medium text-slate-700 mb-1">¿Cómo pagó?</span>
+                            <PaymentMethodPicker labelledBy="confirm-deposit-method-label" value={confirmMethod} onChange={setConfirmMethod} />
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
             <div className="px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:py-4 border-t border-slate-100 flex flex-col-reverse sm:flex-row sm:justify-end gap-2 sm:gap-3 bg-slate-50/80">
               <button type="button" onClick={closeConfirmQuote} disabled={isConfirming} className="px-5 py-2.5 text-slate-600 font-medium hover:bg-slate-200 rounded-xl cursor-pointer disabled:opacity-60">Cancelar</button>
@@ -1480,6 +1568,9 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
         document.body
       )}
 
+      {paymentsRental && (
+        <PaymentsModal rental={paymentsRental} canDelete={canDeletePayments} onClose={() => setPaymentsRental(null)} onChanged={fetchData} />
+      )}
       {invoicingRental && (
         <InvoiceFormModal rental={invoicingRental} products={products} onClose={() => setInvoicingRental(null)} onIssued={fetchData} />
       )}

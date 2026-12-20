@@ -191,7 +191,7 @@ export default function AdminDashboard() {
       })()} · lo que pasa hoy en el negocio`
     : SUBTITLES[section];
 
-  const rentalsProps = { rentals, products, cities, shippingSettings, pendingOrders, fetchData, isLoadingData };
+  const rentalsProps = { rentals, products, cities, shippingSettings, pendingOrders, fetchData, isLoadingData, canDeletePayments: owner };
 
   return (
     <AdminShell

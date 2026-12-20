@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { TrendingUp, CalendarDays, MessageCircle, CircleCheck, ArrowRight, Loader2, Pencil, ClipboardList } from "lucide-react";
+import { TrendingUp, CalendarDays, MessageCircle, CircleCheck, ArrowRight, Loader2, Pencil, ClipboardList, Wallet, Banknote } from "lucide-react";
 import { apiFetch, readApiError } from "../../lib/api";
 import {
   MONTHS, bestMonthOfYear, cumulativeByDay, daysInMonth, formatGs, formatGsShort, futureBooked,
@@ -9,6 +9,7 @@ import {
   stopsForDay, timeAgo, topUsedInMonth, unitsOutByDay, ymOfDay, type AgendaStop, type PanelAlert,
 } from "../../lib/admin-metrics";
 import type { CheckoutIntent, DispatchPlan, PlanStop, Product, Rental } from "../../types";
+import { collectedInMonth, receivables } from "../../lib/payments";
 import { AlertRow } from "./AdminHeader";
 import { useToast } from "./ToastProvider";
 
@@ -200,6 +201,10 @@ export default function HomeTab({
   const loading = isLoadingData && rentals.length === 0;
   const openQuotes = rentals.filter((r) => r.status === "PRESUPUESTO").length;
 
+  // ---- Cobros (suma de los pagos registrados en cada alquiler) ----
+  const toCollect = receivables(rentals);
+  const collected = collectedInMonth(rentals, year, month);
+
   return (
     <div className="flex flex-col gap-5 sm:gap-6">
       {/* INDICADORES (el Vendedor ve lo que le sirve para vender, sin plata del negocio) */}
@@ -260,6 +265,22 @@ export default function HomeTab({
                 ? <>{summary.cierre.confirmados} de {summary.cierre.pedidos} pedidos terminaron en alquiler {closeRate !== null && prevCloseRate !== null && <> · <Delta pct={closeRate - prevCloseRate} suffix=" pts" /></>}</>
                 : "Nadie pidió por WhatsApp en los últimos 30 días"
               : "Cargando…"}
+        />
+      </section>
+      )}
+      {ownerView && (
+      <section aria-label="Cobros" className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <KpiCard
+          icon={Wallet}
+          label="Por cobrar"
+          value={loading ? "…" : formatGs(toCollect.total)}
+          note={toCollect.count === 0 ? "Nada pendiente: todos los alquileres confirmados están pagados" : `Saldo de ${toCollect.count} ${toCollect.count === 1 ? "alquiler confirmado" : "alquileres confirmados"} (en Alquileres: «Con saldo pendiente»)`}
+        />
+        <KpiCard
+          icon={Banknote}
+          label={`Cobrado en ${MONTHS[month - 1]}`}
+          value={loading ? "…" : formatGs(collected.total)}
+          note={collected.count === 0 ? "Todavía no hay pagos registrados este mes" : `${collected.count} ${collected.count === 1 ? "pago registrado" : "pagos registrados"} con fecha de este mes`}
         />
       </section>
       )}

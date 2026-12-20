@@ -21,7 +21,9 @@ dotenv.config();
 // preguntar. Pasos:
 //   1. Si la base se creó con `db push` (tiene tablas pero ninguna migración
 //      registrada), la ADOPTA: comprueba que coincide exactamente con la
-//      migración inicial y la marca como aplicada, sin tocar ninguna tabla.
+//      migración inicial (prisma/baseline/0_init.prisma) y la marca como
+//      aplicada, sin tocar ninguna tabla. Las migraciones posteriores se
+//      aplican después, como en cualquier otra base.
 //   2. Revisa las migraciones pendientes: si alguna puede perder datos
 //      (borrar tablas/columnas/filas o cambiar tipos), se frena salvo que el
 //      archivo lo autorice a propósito (ver src/prisma/migration-safety.ts).
@@ -35,6 +37,8 @@ dotenv.config();
 const ROOT = join(__dirname, '..');
 const MIGRATIONS_DIR = join(__dirname, 'migrations');
 const SCHEMA = join(__dirname, 'schema.prisma');
+// El esquema tal como era en 0_init: contra él se compara una base creada con db push.
+const BASELINE_SCHEMA = join(__dirname, 'baseline', '0_init.prisma');
 const BASELINE = '0_init';
 const PRISMA_CLI = require.resolve('prisma/build/index.js');
 
@@ -53,26 +57,28 @@ function prisma(args: string[], { quiet = false } = {}): number {
 }
 
 /**
- * ¿La base es igual a schema.prisma? Si no, muestra en qué difiere (solo la
+ * ¿La base es igual a ese esquema? Si no, muestra en qué difiere (solo la
  * estructura: nombres de tablas y columnas, nunca datos).
  */
-function schemaMatchesDatabase(): boolean {
+function databaseMatches(schemaPath: string): boolean {
   const diffArgs = [
     'migrate',
     'diff',
     '--from-config-datasource',
     '--to-schema',
-    SCHEMA,
+    schemaPath,
   ];
   const code = prisma([...diffArgs, '--exit-code'], { quiet: true });
   if (code === 0) return true;
   if (code === 2) {
-    console.error('Diferencias entre la base y schema.prisma:');
+    console.error(
+      `Diferencias entre la base y ${schemaPath === SCHEMA ? 'schema.prisma' : 'la estructura de 0_init'}:`,
+    );
     prisma(diffArgs);
     return false;
   }
   throw new DeployError(
-    'No se pudo comparar la base con schema.prisma (prisma migrate diff falló).',
+    'No se pudo comparar la base con el esquema (prisma migrate diff falló).',
   );
 }
 
@@ -120,17 +126,11 @@ async function main() {
     // 1. Base creada con `db push`: se adopta sin tocar ninguna tabla.
     if (!hasTracking && tableCount > 0) {
       console.log(
-        `La base tiene ${tableCount} tablas pero ninguna migración registrada (se creó con "db push"): se adopta.`,
+        `La base tiene ${tableCount} tablas pero ninguna migración registrada (se creó con "db push"): se intenta adoptar.`,
       );
-      if (migrations.length !== 1) {
+      if (!databaseMatches(BASELINE_SCHEMA)) {
         throw new DeployError(
-          `Para adoptar una base creada con "db push" tiene que coincidir con la migración inicial, pero ya hay ${migrations.length - 1} migraciones nuevas después de ${BASELINE}. ` +
-            'Adoptala con la versión del código anterior a esas migraciones, o restaurá una copia y aplicá todo desde cero.',
-        );
-      }
-      if (!schemaMatchesDatabase()) {
-        throw new DeployError(
-          'La base NO coincide con schema.prisma, así que no se adopta (no se tocó nada). Revisá las diferencias de arriba.',
+          `La base NO coincide con la estructura de ${BASELINE}, así que no se adopta (no se tocó nada). Revisá las diferencias de arriba y docs/migraciones.md.`,
         );
       }
       if (prisma(['migrate', 'resolve', '--applied', BASELINE]) !== 0) {
@@ -180,7 +180,7 @@ async function main() {
     }
 
     // 4. La base tiene que quedar exactamente como dice schema.prisma.
-    if (!schemaMatchesDatabase()) {
+    if (!databaseMatches(SCHEMA)) {
       throw new DeployError(
         'schema.prisma tiene cambios que no están en ninguna migración. Creala con "npx prisma migrate dev --name <descripcion>" (ver docs/migraciones.md).',
       );

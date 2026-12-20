@@ -6,6 +6,7 @@ import { AllowRoles } from '../auth/roles';
 import { CreateRentalDto } from './dto/create-rental.dto';
 import { UpdateRentalDto } from './dto/update-rental.dto';
 import { ConfirmRentalDto } from './dto/confirm-rental.dto';
+import { CreatePaymentDto } from './dto/create-payment.dto';
 import { RentalAvailabilityQueryDto } from './dto/availability-query.dto';
 import { ProductHoldersQueryDto } from './dto/product-holders-query.dto';
 
@@ -72,8 +73,33 @@ export class RentalsController {
   // El cliente aceptó el presupuesto: pasa a alquiler y reserva el stock
   // (opcionalmente registrando la seña que pagó para confirmar).
   @Patch(':id/confirm')
-  confirm(@Param('id', ParseIntPipe) id: number, @Body() data: ConfirmRentalDto) {
-    return this.rentalsService.confirm(id, data?.depositAmount);
+  confirm(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() data: ConfirmRentalDto,
+    @Req() req: Request & { user: AuthenticatedUser },
+  ) {
+    return this.rentalsService.confirm(id, data ?? {}, req.user.sub);
+  }
+
+  // Pagos del cliente (seña, saldo…). Registrar: dueño y Vendedor.
+  @Post(':id/payments')
+  addPayment(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() data: CreatePaymentDto,
+    @Req() req: Request & { user: AuthenticatedUser },
+  ) {
+    return this.rentalsService.addPayment(id, data, req.user.sub);
+  }
+
+  // Borrar un pago cargado por error: solo el dueño, para que ningún cobro
+  // desaparezca sin que lo sepa.
+  @AllowRoles()
+  @Delete(':id/payments/:paymentId')
+  deletePayment(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('paymentId', ParseIntPipe) paymentId: number,
+  ) {
+    return this.rentalsService.deletePayment(id, paymentId);
   }
 
   // Solo borra presupuestos; un alquiler confirmado se anula (queda en el historial).

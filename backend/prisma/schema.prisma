@@ -64,6 +64,7 @@ model User {
   updatedAt DateTime @updatedAt
   invoices  Invoice[]
   rentals   Rental[]
+  payments  Payment[]
 }
 
 // ==========================================
@@ -95,8 +96,10 @@ model Rental {
   // cambia el costo de envío de esa ciudad en Zonas de Entrega, los
   // alquileres ya cargados NO se recalculan solos.
   shippingPrice Float  @default(0)
-  // Seña que ya pagó el cliente, en Guaraníes (null = no se registró). El panel
-  // muestra qué porcentaje del total representa; nunca puede superar el total.
+  // OBSOLETO desde 2026-12: la seña ahora es un pago más en Payment (la
+  // migración copió cada seña como el primer pago de su alquiler). Ya no se
+  // lee ni se escribe; se borra en una migración posterior (ver
+  // docs/migraciones.md, "borrar una columna en dos pasos").
   depositAmount Float?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -144,6 +147,9 @@ model Rental {
 
   // Facturas emitidas por este alquiler (normalmente una; más si alguna se anuló).
   invoices    Invoice[]
+
+  // Pagos del cliente (seña, saldo…). Lo pagado es la suma; nunca supera totalPrice.
+  payments    Payment[]
 
   // Paradas de reparto que lo incluyen (una de entrega y otra de retiro por cada ruta que se guardó).
   deliveryStops DeliveryStop[]
@@ -356,6 +362,32 @@ model InvoiceSettings {
   timbrado        String    @default("")
   timbradoStart   DateTime? // Fecha de inicio de vigencia (fecha de calendario, medianoche UTC)
   updatedAt       DateTime  @updatedAt
+}
+
+// Un pago que hizo el cliente por un alquiler (seña, parte del saldo o todo).
+// Lo pagado es la suma de sus pagos y nunca puede superar el total del
+// alquiler. Si el alquiler se anula, lo pagado queda como cobrado (la seña no
+// se devuelve) y ya no se registran pagos nuevos. Solo el dueño puede borrar
+// un pago (cargado por error); el Vendedor puede registrarlos.
+model Payment {
+  id          Int      @id @default(autoincrement())
+  rentalId    Int
+  // Borrar un presupuesto borraría sus pagos: por eso el servidor no deja
+  // descartar un presupuesto que tiene pagos.
+  rental      Rental   @relation(fields: [rentalId], references: [id], onDelete: Cascade)
+  amount      Int      // Guaraníes enteros (el guaraní no tiene centavos)
+  // EFECTIVO | TRANSFERENCIA. null = seña cargada antes de que existiera el
+  // registro de pagos (no se sabe cómo se pagó).
+  method      String?
+  paidAt      DateTime // Día del pago: fecha de calendario pura (medianoche UTC), como eventDate
+  note        String?
+  // Quién lo registró. null en las señas anteriores al registro de pagos.
+  createdById Int?
+  createdBy   User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now())
+
+  @@index([rentalId])
+  @@index([paidAt])
 }
 
 model Invoice {

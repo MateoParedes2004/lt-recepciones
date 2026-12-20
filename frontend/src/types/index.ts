@@ -100,6 +100,23 @@ export interface RentalInvoiceSummary {
   environment: InvoiceEnvironment;
 }
 
+export type PaymentMethod = "EFECTIVO" | "TRANSFERENCIA";
+
+/** Un pago del cliente por un alquiler. */
+export interface Payment {
+  id: number;
+  rentalId: number;
+  /** Gs. enteros. */
+  amount: number;
+  /** null = seña cargada antes del registro de pagos (no se sabe cómo se pagó). */
+  method: PaymentMethod | null;
+  /** Día del pago: fecha de calendario pura (medianoche UTC). */
+  paidAt: string;
+  note?: string | null;
+  createdAt: string;
+  createdBy?: { name: string } | null;
+}
+
 export interface Rental {
   id: number;
   clientName: string;
@@ -116,8 +133,16 @@ export interface Rental {
   /** Productos + envío. El envío queda congelado al precio de la ciudad en el momento de elegirla. */
   totalPrice: number;
   shippingPrice?: number;
-  /** Seña que ya pagó el cliente, en Gs. (null = no se registró). Nunca supera totalPrice. */
+  /**
+   * OBSOLETO: la seña vieja (un solo número). Desde el registro de pagos se usa
+   * `payments`; solo se lee si el servidor todavía no manda pagos (el panel
+   * nuevo publicado antes que el backend, durante el deploy).
+   */
   depositAmount?: number | null;
+  /** Pagos del cliente (seña, saldo…), del más viejo al más nuevo. */
+  payments?: Payment[];
+  /** Lo que pagó el cliente en total (suma de `payments`). Nunca supera totalPrice. */
+  paidAmount?: number;
   createdAt: string;
   updatedAt: string;
   cityId?: number | null;

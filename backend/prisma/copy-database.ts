@@ -49,7 +49,18 @@ const TABLES = [
   'CheckoutIntent',
   'CheckoutIntentItem',
   'AppMeta',
+  'Payment',
+  'InvoiceSettings',
+  'Invoice',
+  'InvoiceItem',
+  'DeliveryRun',
+  'DeliveryRoute',
+  'DeliveryStop',
 ] as const;
+
+// Tablas que no se copian a propósito: el registro de migraciones lo arma
+// "npm run db:deploy" en el destino.
+const NOT_COPIED = ['_prisma_migrations'];
 
 // Columna con la que se ordena cada tabla (la clave primaria).
 const KEY: Record<string, string> = { AppMeta: 'key' };
@@ -134,6 +145,23 @@ async function main() {
   await target.connect();
 
   try {
+    // 0) Ninguna tabla del origen puede quedar afuera sin avisar: si alguien
+    //    agrega una tabla nueva y se olvida de sumarla a TABLES, se frena acá.
+    const sourceTables = (
+      await source.query<{ table_name: string }>(
+        `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`,
+      )
+    ).rows.map((r) => r.table_name);
+    const missing = sourceTables.filter(
+      (t) =>
+        !(TABLES as readonly string[]).includes(t) && !NOT_COPIED.includes(t),
+    );
+    if (missing.length > 0) {
+      throw new Error(
+        `El origen tiene tablas que este script no copia: ${missing.join(', ')}. Agregalas a TABLES (las que reciben claves foráneas van antes).`,
+      );
+    }
+
     // 1) El esquema tiene que ser idéntico en las dos bases.
     for (const table of TABLES) {
       const [sc, tc] = await Promise.all([columnsOf(source, table), columnsOf(target, table)]);
