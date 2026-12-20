@@ -66,7 +66,7 @@ export class StockModelMigration implements OnModuleInit {
         this.logger.error(
           unreachable
             ? `No se pudo conectar a la base de datos tras ${Math.round(elapsed / 1000)} s de reintentos. Revisá en Render/Neon que la base esté activa, en la misma región que este servicio, y que DATABASE_URL sea la vigente.`
-            : 'No se pudo verificar la migración del modelo de stock. Si falta la tabla AppMeta, corré "npx prisma db push".',
+            : 'No se pudo verificar la migración del modelo de stock. Si falta la tabla AppMeta, corré "npm run db:deploy" (el build de Render lo hace solo).',
           (error as Error).stack,
         );
         throw error;

@@ -5,6 +5,10 @@ import helmet from 'helmet';
 import compression from 'compression';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import {
+  initErrorReporting,
+  reportFatalError,
+} from './monitoring/error-reporting';
 
 const REQUIRED_ENV_VARS = ['DATABASE_URL', 'JWT_SECRET'];
 
@@ -18,6 +22,8 @@ function assertRequiredEnvVars() {
 }
 
 async function bootstrap() {
+  // Primero de todo: así también se avisa un error que tire abajo el arranque.
+  initErrorReporting();
   assertRequiredEnvVars();
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
@@ -71,7 +77,8 @@ async function bootstrap() {
 
   console.log(`🚀 API ejecutándose en el puerto ${port}`);
 }
-bootstrap().catch((error) => {
+bootstrap().catch(async (error) => {
   console.error('El servidor no pudo arrancar:', (error as Error).message);
+  await reportFatalError(error);
   process.exit(1);
 });

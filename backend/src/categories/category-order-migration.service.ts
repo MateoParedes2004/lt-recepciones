@@ -34,7 +34,7 @@ export class CategoryOrderMigration implements OnModuleInit {
       });
     } catch (error) {
       this.logger.error(
-        'No se pudo inicializar el orden de los rubros. Si falta la columna sortOrder, el catálogo no se puede leer: corré "npx prisma db push" (el build de Render lo hace solo).',
+        'No se pudo inicializar el orden de los rubros. Si falta la columna sortOrder, el catálogo no se puede leer: corré "npm run db:deploy" (el build de Render lo hace solo).',
         (error as Error).stack,
       );
     }

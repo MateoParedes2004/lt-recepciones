@@ -37,6 +37,8 @@ Este es un proyecto **Full Stack** desarrollado de forma independiente, abarcand
 * **Docker & Docker Compose:** Contenedorización completa del entorno de desarrollo.
 * **Git/GitHub:** Control de versiones bajo estándares de la industria.
 * **GitHub Actions:** verificación automática (tipos, pruebas y build) en cada push, y copia de seguridad diaria y cifrada de la base, con prueba de restauración (ver [docs/copias-de-seguridad.md](docs/copias-de-seguridad.md)).
+* **Migraciones de Prisma:** cada cambio en la base queda registrado en `backend/prisma/migrations` y se aplica solo en cada deploy, con freno ante pérdida de datos (ver [docs/migraciones.md](docs/migraciones.md)).
+* **Sentry (opcional):** aviso de errores del servidor y del navegador, sin datos personales (ver [docs/avisos-de-errores.md](docs/avisos-de-errores.md)).
 
 ---
 

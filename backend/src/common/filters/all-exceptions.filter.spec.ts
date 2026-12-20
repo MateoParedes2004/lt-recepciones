@@ -1,6 +1,19 @@
-import { ArgumentsHost, NotFoundException } from '@nestjs/common';
+import {
+  ArgumentsHost,
+  BadRequestException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { AllExceptionsFilter } from './all-exceptions.filter';
+import { reportUnexpectedError } from '../../monitoring/error-reporting';
+
+jest.mock('../../monitoring/error-reporting', () => ({
+  reportUnexpectedError: jest.fn(),
+}));
+const reported = reportUnexpectedError as jest.MockedFunction<
+  typeof reportUnexpectedError
+>;
 
 function run(exception: unknown) {
   const json = jest.fn();
@@ -8,7 +21,7 @@ function run(exception: unknown) {
   const host = {
     switchToHttp: () => ({
       getResponse: () => ({ status }),
-      getRequest: () => ({ method: 'GET', url: '/x' }),
+      getRequest: () => ({ method: 'GET', url: '/x?dni=123', path: '/x' }),
     }),
   } as unknown as ArgumentsHost;
   new AllExceptionsFilter().catch(exception, host);
@@ -18,6 +31,7 @@ function run(exception: unknown) {
 }
 
 describe('AllExceptionsFilter', () => {
+  beforeEach(() => reported.mockClear());
   it('un cuerpo demasiado grande es 413, no un 500', () => {
     const { code, body } = run(
       Object.assign(new Error('request entity too large'), {
@@ -64,5 +78,32 @@ describe('AllExceptionsFilter', () => {
 
   it('las excepciones de Nest conservan su status', () => {
     expect(run(new NotFoundException('no está')).code).toBe(404);
+  });
+
+  describe('aviso a Sentry', () => {
+    it('un error no controlado (500) se avisa, sin la parte ?… de la URL', () => {
+      const err = new Error('boom');
+      run(err);
+      expect(reported).toHaveBeenCalledTimes(1);
+      expect(reported).toHaveBeenCalledWith(err, { method: 'GET', path: '/x' });
+    });
+
+    it('un 503 a propósito (ej. la base no responde) también se avisa', () => {
+      run(new ServiceUnavailableException('La base no responde'));
+      expect(reported).toHaveBeenCalledTimes(1);
+    });
+
+    it('los 4xx (datos mal cargados, no existe, Prisma conocido) NO se avisan', () => {
+      run(new BadRequestException('falta el nombre'));
+      run(new NotFoundException('no está'));
+      run(
+        new Prisma.PrismaClientKnownRequestError('dup', {
+          code: 'P2002',
+          clientVersion: 'x',
+        }),
+      );
+      run(Object.assign(new Error('too large'), { status: 413 }));
+      expect(reported).not.toHaveBeenCalled();
+    });
   });
 });

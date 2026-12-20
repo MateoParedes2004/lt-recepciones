@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { prismaErrorCode } from '../prisma-error-code';
+import { reportUnexpectedError } from '../../monitoring/error-reporting';
 
 // Errores conocidos de Prisma que son situaciones normales de uso (no fallas
 // del servidor) y por eso se traducen a un status y mensaje claros en vez de
@@ -73,6 +74,14 @@ export class AllExceptionsFilter implements ExceptionFilter {
         `${request.method} ${request.url} -> error no controlado`,
         exception instanceof Error ? exception.stack : String(exception),
       );
+    }
+
+    // Aviso a Sentry (si está configurado) de lo que es una falla del sistema:
+    // los errores no controlados y los 5xx a propósito (ej. "la base no
+    // responde", "no se pudo comunicar con la DNIT"). Los 4xx son datos mal
+    // cargados o pedidos inválidos, no fallas. Sin la parte "?…" de la URL.
+    if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
+      reportUnexpectedError(exception, { method: request.method, path: request.path });
     }
 
     const body =

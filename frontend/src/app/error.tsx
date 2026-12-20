@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { AlertTriangle, RotateCcw, ArrowRight } from "lucide-react";
+import { reportClientError } from "../lib/error-reporting";
 
 export default function Error({
   error,
@@ -13,6 +14,7 @@ export default function Error({
 }) {
   useEffect(() => {
     console.error("Error no controlado:", error);
+    reportClientError(error, "pagina-de-error", error?.digest);
   }, [error]);
 
   return (

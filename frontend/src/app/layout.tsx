@@ -6,6 +6,7 @@ import Header from "../components/Header";
 import CartProvider from "../components/CartProvider";
 import Footer from "../components/Footer";
 import AnalyticsTracker from "../components/AnalyticsTracker";
+import ErrorReporter from "../components/ErrorReporter";
 import JsonLd from "../components/JsonLd";
 import { getCategoriesOrEmpty } from "../lib/catalog";
 import { BUSINESS, DEFAULT_OG_IMAGE, SITE_URL, absoluteUrl, baseOpenGraph } from "../lib/site";
@@ -194,6 +195,7 @@ export default async function RootLayout({
         </Script>
         <CartProvider>
           <AnalyticsTracker />
+          <ErrorReporter />
           <Header initialCategories={categories} />
           <div className="grow">
             {children}

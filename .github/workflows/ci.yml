@@ -9,7 +9,8 @@
 # "After CI Checks Pass" (ver docs/copias-de-seguridad.md, sección Render).
 #
 # No usa ningún secreto ni se conecta a la base real: las pruebas son
-# unitarias y el build del frontend tolera que el backend no responda.
+# unitarias, las migraciones se prueban en una base Postgres vacía y
+# descartable, y el build del frontend tolera que el backend no responda.
 
 name: Verificación
 
@@ -35,8 +36,22 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    services:
+      # Base vacía y descartable (misma versión que Aiven) para probar las migraciones.
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     env:
-      # Solo para que `prisma generate` lea la configuración: nada se conecta a esta URL.
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
     steps:
       - uses: actions/checkout@v7
@@ -53,6 +68,14 @@ jobs:
         run: npx jest --ci
       - name: Build
         run: npm run build
+      # Aplica TODAS las migraciones a una base vacía y comprueba que el
+      # resultado es idéntico a schema.prisma: si alguien cambió el esquema sin
+      # crear su migración, o una migración puede perder datos sin estar
+      # autorizada, se frena acá antes de llegar a Render.
+      - name: Migraciones (base vacía, desde cero)
+        run: npm run db:deploy
+      - name: Migraciones (repetir no cambia nada)
+        run: npm run db:deploy
 
   frontend:
     name: Frontend (tipos, lint y build)

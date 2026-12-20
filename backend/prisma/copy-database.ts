@@ -14,7 +14,7 @@ dotenv.config();
 //   del proveedor; sin él se conecta cifrado pero sin verificar el certificado.
 //
 // Pasos:
-//   1) En el destino, crear las tablas VACÍAS:   npx prisma db push
+//   1) En el destino, crear las tablas VACÍAS:   npm run db:deploy
 //      (con DATABASE_URL apuntando al destino). El backend NO tiene que haber
 //      arrancado contra el destino todavía: al arrancar ya escribe filas.
 //   2) Simulación (no deja nada guardado):       npx ts-node prisma/copy-database.ts
@@ -138,7 +138,7 @@ async function main() {
     for (const table of TABLES) {
       const [sc, tc] = await Promise.all([columnsOf(source, table), columnsOf(target, table)]);
       if (tc.length === 0) {
-        throw new Error(`En el destino no existe la tabla "${table}". Corré antes "npx prisma db push" apuntando al destino.`);
+        throw new Error(`En el destino no existe la tabla "${table}". Corré antes "npm run db:deploy" apuntando al destino.`);
       }
       if (sc.length === 0) throw new Error(`En el origen no existe la tabla "${table}".`);
       const onlySource = sc.filter((c) => !tc.includes(c));
@@ -148,7 +148,7 @@ async function main() {
           `La tabla "${table}" tiene columnas distintas.\n` +
             (onlySource.length ? `   Solo en el origen : ${onlySource.join(', ')}\n` : '') +
             (onlyTarget.length ? `   Solo en el destino: ${onlyTarget.join(', ')}\n` : '') +
-            '   Hay que dejar las dos con el mismo esquema (npx prisma db push) antes de copiar.',
+            '   Hay que dejar las dos con el mismo esquema (npm run db:deploy en las dos) antes de copiar.',
         );
       }
     }

@@ -83,7 +83,7 @@ export class CityDistanceMigration implements OnModuleInit {
       );
     } catch (error) {
       this.logger.error(
-        'No se pudieron cargar los km de las ciudades. Si falta la columna distanceKm, corré "npx prisma db push" (el build de Render lo hace solo).',
+        'No se pudieron cargar los km de las ciudades. Si falta la columna distanceKm, corré "npm run db:deploy" (el build de Render lo hace solo).',
         (error as Error).stack,
       );
     }
