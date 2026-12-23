@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Trash2, Search, X, CheckCircle, CalendarDays, PlusCircle, MapPin, Pencil, Ban, RotateCcw, TriangleAlert, List, LayoutGrid, ChevronDown, ChevronUp, Users, Star, FileText, Receipt, BadgeCheck, Navigation, LocateFixed, StickyNote } from "lucide-react";
+import { Plus, Trash2, Search, X, CheckCircle, CalendarDays, PlusCircle, MapPin, Pencil, Ban, RotateCcw, TriangleAlert, List, LayoutGrid, ChevronDown, ChevronUp, Users, Star, FileText, Receipt, BadgeCheck, Navigation, LocateFixed, StickyNote, MessageCircle } from "lucide-react";
 import { apiFetch, readApiError } from "../../lib/api";
 import { formatInvoiceNumber, sharePdf } from "../../lib/invoice";
 import { useToast } from "./ToastProvider";
 import InvoiceFormModal from "./InvoiceFormModal";
+import WhatsappMessageModal from "./WhatsappMessageModal";
 import type { Product, Rental, City, RentalPhase, PaymentMethod, CheckoutIntent, ShippingSettings, InvoiceSettingsView, LocateResult } from "../../types";
 import { quoteShipping } from "../../lib/shipping";
 import { MAX_COLOR_LENGTH, acceptsColor, describeWithColor } from "../../lib/manteles";
@@ -298,6 +299,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
   const editingQuote = editingRental?.status === "PRESUPUESTO";
   // Alquiler que se está facturando (abre el formulario de factura).
   const [invoicingRental, setInvoicingRental] = useState<Rental | null>(null);
+  const [messagingRental, setMessagingRental] = useState<Rental | null>(null);
   const [quotePdfBusyId, setQuotePdfBusyId] = useState<number | null>(null);
   // Presupuesto que se está confirmando (ventana con la seña) y la seña escrita.
   const [confirmingQuote, setConfirmingQuote] = useState<Rental | null>(null);
@@ -1077,6 +1079,16 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                           <CheckCircle className="w-4 h-4 mr-1" /> Marcar Devuelto
                         </button>
                       )}
+                      {rental.status === "ACTIVO" && (
+                        <button
+                          onClick={() => setMessagingRental(rental)}
+                          disabled={!toWhatsappNumber(rental.clientPhone)}
+                          title={toWhatsappNumber(rental.clientPhone) ? "Confirmación de reserva o recordatorio por WhatsApp" : "Cargá el teléfono del cliente para poder escribirle"}
+                          className="flex items-center justify-end w-full text-sm font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-3 py-2 rounded-lg transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                        >
+                          <MessageCircle className="w-4 h-4 mr-1" /> WhatsApp
+                        </button>
+                      )}
                       {rental.status === "DEVUELTO" && (
                         <button
                           onClick={() => requestReview(rental)}
@@ -1571,6 +1583,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
       {paymentsRental && (
         <PaymentsModal rental={paymentsRental} canDelete={canDeletePayments} onClose={() => setPaymentsRental(null)} onChanged={fetchData} />
       )}
+      {messagingRental && <WhatsappMessageModal rental={messagingRental} onClose={() => setMessagingRental(null)} />}
       {invoicingRental && (
         <InvoiceFormModal rental={invoicingRental} products={products} onClose={() => setInvoicingRental(null)} onIssued={fetchData} />
       )}
