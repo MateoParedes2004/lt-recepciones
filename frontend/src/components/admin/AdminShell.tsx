@@ -5,12 +5,12 @@ import Image from "next/image";
 import { Great_Vibes } from "next/font/google";
 import {
   House, ClipboardList, CalendarDays, Truck, Receipt, Package, Tags, Camera, MapPin, BarChart3, LogOut, Menu, X,
-  Users, UserRound, Plus, FileText,
+  Users, UserRound, Plus, FileText, Contact,
 } from "lucide-react";
 import { ROLE_LABEL, type SessionUser } from "../../lib/session";
 
 export type Section =
-  | "home" | "rentals" | "quotes" | "calendar" | "routes" | "invoices"
+  | "home" | "rentals" | "quotes" | "calendar" | "routes" | "invoices" | "customers"
   | "products" | "categories" | "gallery" | "cities" | "statistics"
   | "users" | "account";
 
@@ -26,6 +26,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
       { id: "calendar", label: "Calendario", icon: CalendarDays },
       { id: "routes", label: "Rutas de reparto", icon: Truck },
       { id: "invoices", label: "Facturación", icon: Receipt },
+      { id: "customers", label: "Clientes", icon: Contact },
     ],
   },
   {
@@ -51,11 +52,11 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
 ];
 
 /**
- * Qué secciones ve cada rol. El Vendedor: presupuestos, alquileres, calendario
- * y facturación (lo mismo que le permite el servidor, ver backend/src/auth/roles.ts).
+ * Qué secciones ve cada rol. El Vendedor: presupuestos, alquileres, calendario,
+ * facturación y clientes (lo mismo que le permite el servidor, ver backend/src/auth/roles.ts).
  * El servidor es quien controla de verdad: esto solo evita mostrar lo que daría error.
  */
-const SELLER_SECTIONS: ReadonlySet<Section> = new Set(["home", "rentals", "quotes", "calendar", "invoices", "account"]);
+const SELLER_SECTIONS: ReadonlySet<Section> = new Set(["home", "rentals", "quotes", "calendar", "invoices", "customers", "account"]);
 export const canSee = (user: SessionUser, s: Section) => user.role === "ADMIN" || SELLER_SECTIONS.has(s);
 
 /**

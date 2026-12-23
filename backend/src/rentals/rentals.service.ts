@@ -8,6 +8,7 @@ import { UpdateRentalDto } from './dto/update-rental.dto';
 import { acceptsColor } from '../common/categories';
 import { findUnprintable } from '../common/printable';
 import { CreatePaymentDto } from './dto/create-payment.dto';
+import { syncCustomerLink } from '../customers/customer-link';
 import {
   assertPaymentFits,
   assertTotalCoversPaid,
@@ -599,7 +600,13 @@ export class RentalsService {
           );
         }
 
-        return tx.rental.update({ where: { id }, data: update, include: RENTAL_INCLUDE });
+        await tx.rental.update({ where: { id }, data: update });
+        // Corregir el teléfono o el envío de un alquiler terminado cambia a qué cliente cuenta (o si cuenta).
+        await syncCustomerLink(tx, id);
+        return tx.rental.findUniqueOrThrow({
+          where: { id },
+          include: RENTAL_INCLUDE,
+        });
       },
       { timeout: 15000 },
     );
@@ -613,11 +620,17 @@ export class RentalsService {
   // alcanza para liberar (o volver a ocupar) las unidades.
 
   async markAsReturned(id: number) {
-    // Actualización atómica condicionada al estado: si dos clics llegan casi
-    // juntos, solo el primero encuentra la fila en ACTIVO.
-    await this.prisma.rental.updateMany({
-      where: { id, status: 'ACTIVO' },
-      data: { status: 'DEVUELTO', returnedAt: new Date() },
+    await this.prisma.$transaction(async (tx) => {
+      // Bloqueado como al pagar: el cliente se decide con el estado y los pagos finales.
+      await this.lockRental(tx, id);
+      // Actualización atómica condicionada al estado: si dos clics llegan casi
+      // juntos, solo el primero encuentra la fila en ACTIVO.
+      const result = await tx.rental.updateMany({
+        where: { id, status: 'ACTIVO' },
+        data: { status: 'DEVUELTO', returnedAt: new Date() },
+      });
+      // Devuelto y ya pagado completo: el cliente pasa a Clientes.
+      if (result.count > 0) await syncCustomerLink(tx, id);
     });
     // Si no se actualizó nada: o no existe (findOneOrFail da 404) o ya estaba
     // devuelto/anulado (se devuelve tal cual, sin repetir nada).
@@ -741,7 +754,7 @@ export class RentalsService {
             payment.amount,
           );
 
-        return tx.rental.update({
+        await tx.rental.update({
           where: { id },
           data: {
             status: 'ACTIVO',
@@ -760,6 +773,11 @@ export class RentalsService {
                 }
               : {}),
           },
+        });
+        // Reabrir uno devuelto: deja de contar en su cliente hasta que vuelva a terminar.
+        await syncCustomerLink(tx, id);
+        return tx.rental.findUniqueOrThrow({
+          where: { id },
           include: RENTAL_INCLUDE,
         });
       },
@@ -820,6 +838,8 @@ export class RentalsService {
           createdById: createdById ?? null,
         },
       });
+      // El pago que completa el saldo de uno ya devuelto: el cliente pasa a Clientes.
+      await syncCustomerLink(tx, rentalId);
       return tx.rental.findUniqueOrThrow({
         where: { id: rentalId },
         include: RENTAL_INCLUDE,
@@ -830,10 +850,16 @@ export class RentalsService {
 
   /** Borra un pago cargado por error (solo el dueño: lo controla el controlador). */
   async deletePayment(rentalId: number, paymentId: number) {
-    const result = await this.prisma.payment.deleteMany({
-      where: { id: paymentId, rentalId },
+    const deleted = await this.prisma.$transaction(async (tx) => {
+      await this.lockRental(tx, rentalId);
+      const result = await tx.payment.deleteMany({
+        where: { id: paymentId, rentalId },
+      });
+      // Sin ese pago puede quedar saldo: el alquiler deja de contar en su cliente.
+      if (result.count > 0) await syncCustomerLink(tx, rentalId);
+      return result.count > 0;
     });
-    if (result.count === 0) {
+    if (!deleted) {
       await this.findOneOrFail(rentalId); // 404 si el alquiler no existe
       throw new NotFoundException(
         'Ese pago no existe (puede que ya lo hayan borrado).',

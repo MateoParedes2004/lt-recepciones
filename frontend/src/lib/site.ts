@@ -119,6 +119,8 @@ export function whatsappLink(text: string): string {
  * "+595 985 123 456") → número internacional sin símbolos ("595985123456"),
  * que es lo que pide WhatsApp. null si no se puede interpretar con seguridad.
  */
+// El backend usa la misma regla para reconocer a un cliente por su teléfono
+// (customerPhoneKey en backend/src/customers/customer-link.ts): si cambia una, cambiar la otra.
 export function toWhatsappNumber(raw: string | null | undefined): string | null {
   const digits = (raw ?? "").replace(/\D/g, "");
   if (digits.startsWith("595") && digits.length >= 11 && digits.length <= 12) return digits;

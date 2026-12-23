@@ -20,6 +20,7 @@ import RoutesTab from "../../components/admin/RoutesTab";
 import GalleryTab from "../../components/admin/GalleryTab";
 import CitiesTab from "../../components/admin/CitiesTab";
 import InvoicesTab from "../../components/admin/InvoicesTab";
+import CustomersTab from "../../components/admin/CustomersTab";
 import { apiFetch } from "../../lib/api";
 import { buildAlerts, paraguayTodayIdx, type PanelAlert } from "../../lib/admin-metrics";
 import type { Product, Category, Rental, GalleryImage, City, CheckoutIntent, ShippingSettings } from "../../types";
@@ -40,6 +41,7 @@ const SUBTITLES: Record<Exclude<Section, "home">, string> = {
   calendar: "Los alquileres día por día",
   routes: "El mejor orden para entregar y retirar",
   invoices: "Facturas electrónicas y presupuestos",
+  customers: "Quiénes ya alquilaron, devolvieron y pagaron",
   products: "Inventario, precios y fotos del catálogo",
   categories: "Los rubros del catálogo y su orden",
   gallery: "Fotos de eventos que se muestran en el sitio",
@@ -52,7 +54,7 @@ const SUBTITLES: Record<Exclude<Section, "home">, string> = {
 // La sección abierta viaja en la dirección (?seccion=rutas): recargar la
 // página o volver con el botón "atrás" del navegador no lleva siempre a Inicio.
 const SLUGS: Record<Section, string> = {
-  home: "inicio", rentals: "alquileres", quotes: "presupuestos", calendar: "calendario", routes: "rutas", invoices: "facturacion",
+  home: "inicio", rentals: "alquileres", quotes: "presupuestos", calendar: "calendario", routes: "rutas", invoices: "facturacion", customers: "clientes",
   products: "productos", categories: "categorias", gallery: "galeria", cities: "zonas", statistics: "estadisticas",
   users: "usuarios", account: "mi-cuenta",
 };
@@ -65,7 +67,7 @@ const sectionFromUrl = (user: SessionUser): Section => {
 };
 
 /** Secciones con buscador propio (en el celular no se repite el general arriba). */
-const SECTIONS_WITH_SEARCH: ReadonlySet<Section> = new Set(["rentals", "quotes", "calendar", "products", "invoices", "cities"]);
+const SECTIONS_WITH_SEARCH: ReadonlySet<Section> = new Set(["rentals", "quotes", "calendar", "products", "invoices", "cities", "customers"]);
 
 /** Pedido de abrir una pestaña con algo ya aplicado; `nonce` fuerza a volver a montarla. */
 interface OpenRequest { nonce: number; search?: string; newForm?: boolean; date?: string }
@@ -254,6 +256,7 @@ export default function AdminDashboard() {
       {/* Las secciones del dueño solo se montan para el dueño (navigate y la dirección ya lo filtran). */}
       {section === "routes" && owner && <RoutesTab key={`routes-${openRequest.nonce}`} initialDate={openRequest.date} />}
       {section === "invoices" && <InvoicesTab products={products} />}
+      {section === "customers" && <CustomersTab onOpenRental={(clientName) => navigate("rentals", { search: clientName })} />}
       {section === "products" && owner && (
         <ProductsTab key={`products-${openRequest.nonce}`} products={products} categories={categories} fetchData={fetchData} isLoadingData={isLoadingData} initialSearch={openRequest.search} />
       )}

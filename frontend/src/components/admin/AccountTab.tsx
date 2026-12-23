@@ -7,6 +7,7 @@ import { ROLE_LABEL, saveSession } from "../../lib/session";
 import { useToast } from "./ToastProvider";
 import { useSessionUser } from "./AdminAuthGate";
 import { InstallAppCard } from "./InstallApp";
+import CalendarLinkCard from "./CalendarLinkCard";
 
 const INPUT = "w-full min-h-12 px-4 border border-slate-200 rounded-xl text-base text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#004080]/25";
 const CARD = "bg-white rounded-3xl border border-slate-100 shadow-sm p-5 sm:p-6";
@@ -47,6 +48,9 @@ export default function AccountTab({ onLogout }: { onLogout: () => void }) {
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
       {/* Instalar la app (o el QR para abrirla en el celular, desde la computadora) */}
       <InstallAppCard />
+
+      {/* Entregas y retiros en el calendario del celular, con avisos */}
+      <CalendarLinkCard />
 
       <section className={`${CARD} flex flex-col gap-4`} aria-labelledby="yo-t">
         <div className="flex items-center gap-3">

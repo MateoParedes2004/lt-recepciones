@@ -40,6 +40,7 @@ const TABLES = [
   'City',
   'Product',
   'User',
+  'Customer',
   'Rental',
   'RentalItem',
   'SiteVisit',

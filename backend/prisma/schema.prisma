@@ -60,6 +60,10 @@ model User {
   // instante las sesiones abiertas en otros dispositivos (el token lleva su número).
   tokenVersion Int   @default(0)
   lastLoginAt  DateTime?
+  // Clave secreta del enlace de calendario de esta cuenta (entregas y retiros
+  // en el calendario del celular). null = no creó enlace. Cambiarla corta el
+  // enlace viejo; desactivar la cuenta también lo corta.
+  calendarToken String?  @unique
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   invoices  Invoice[]
@@ -154,9 +158,16 @@ model Rental {
   // Paradas de reparto que lo incluyen (una de entrega y otra de retiro por cada ruta que se guardó).
   deliveryStops DeliveryStop[]
 
+  // Cliente al que cuenta este alquiler. Solo se enlaza cuando el alquiler
+  // está terminado: devuelto y pagado completo (ver customers/customer-link.ts).
+  // Si deja de cumplirlo (se reabre, se borra un pago), vuelve a null.
+  customerId  Int?
+  customer    Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
   @@index([eventDate])
   @@index([status])
   @@index([cityId])
+  @@index([customerId])
   // El panel lista los alquileres del más nuevo al más viejo (orderBy createdAt desc).
   @@index([createdAt])
 }
@@ -388,6 +399,24 @@ model Payment {
 
   @@index([rentalId])
   @@index([paidAt])
+}
+
+// Cliente real del negocio: alguien con al menos un alquiler terminado
+// (confirmado, devuelto y pagado completo). Los presupuestos y los anulados
+// nunca crean clientes. Se reconoce por el teléfono: el mismo número es la
+// misma persona aunque el nombre se haya escrito distinto.
+model Customer {
+  id        Int      @id @default(autoincrement())
+  // Teléfono normalizado, solo dígitos y con 595 adelante (0981 123 456 → 595981123456).
+  phone     String   @unique
+  // Se toma del primer alquiler terminado; después se corrige a mano en Clientes.
+  name      String
+  // Notas internas sobre el cliente (no salen en presupuestos ni facturas).
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  // Sus alquileres terminados. Puede quedar sin ninguno si se reabrió el único que tenía.
+  rentals   Rental[]
 }
 
 model Invoice {
