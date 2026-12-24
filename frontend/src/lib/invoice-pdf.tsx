@@ -327,6 +327,15 @@ const printable = (text: string) => toPrintable(text).text;
 
 const toDay = (iso: string) => iso.slice(0, 10);
 
+// Número del PDF: el del presupuesto; si se cargó directo como alquiler, su Alquiler Nº.
+// El id solo si el servidor todavía no manda números (durante el deploy).
+const pad6 = (n: number) => String(n).padStart(6, "0");
+function quoteNumbering(rental: Rental): { label: string; file: string } {
+  if (rental.quoteNumber != null) return { label: `Nº ${pad6(rental.quoteNumber)}`, file: pad6(rental.quoteNumber) };
+  if (rental.rentalNumber != null) return { label: `Alquiler Nº ${pad6(rental.rentalNumber)}`, file: `Alquiler-${pad6(rental.rentalNumber)}` };
+  return { label: `Nº ${pad6(rental.id)}`, file: pad6(rental.id) };
+}
+
 /** Presupuesto (sin validez fiscal) de un alquiler todavía sin confirmar o ya confirmado. */
 export function quotePdf(rental: Rental, issuer: InvoiceSettings): Promise<Blob> {
   // Si el nombre era solo emojis, queda "—" en vez de un "Cliente:" vacío.
@@ -348,7 +357,7 @@ export function quotePdf(rental: Rental, issuer: InvoiceSettings): Promise<Blob>
       q={{
         issuer,
         logoUrl: logoUrl(),
-        numberLabel: `Nº ${String(rental.id).padStart(6, "0")}`,
+        numberLabel: quoteNumbering(rental).label,
         dateLabel: `Fecha: ${formatLongDate(new Date().toISOString())}`,
         customer,
         lines,
@@ -362,4 +371,4 @@ export function quotePdf(rental: Rental, issuer: InvoiceSettings): Promise<Blob>
   ).toBlob();
 }
 
-export const quoteFileName = (rental: Rental) => `Presupuesto-LT-${String(rental.id).padStart(6, "0")}.pdf`;
+export const quoteFileName = (rental: Rental) => `Presupuesto-LT-${quoteNumbering(rental).file}.pdf`;

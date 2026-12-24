@@ -163,6 +163,13 @@ model Rental {
   // Si deja de cumplirlo (se reabre, se borra un pago), vuelve a null.
   customerId  Int?
   customer    Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  // Números para la gente (el id es el identificador interno y no se muestra).
+  // rentalNumber: Alquiler Nº 1, 2, 3… se asigna al confirmarlo (cargado directo
+  // o presupuesto confirmado) y no cambia nunca, ni al anularlo ni al reabrirlo.
+  // quoteNumber: Presupuesto Nº, serie aparte, se asigna al cargarlo como
+  // presupuesto y lo conserva al confirmarse. Los entrega Counter.
+  rentalNumber Int? @unique
+  quoteNumber  Int? @unique
 
   @@index([eventDate])
   @@index([status])
@@ -340,6 +347,14 @@ model CheckoutIntentItem {
 
   @@index([checkoutIntentId])
   @@index([productId])
+}
+
+// Último número entregado de cada serie de Rental ("rental", "quote"). Se
+// suma en la misma transacción que crea o confirma el alquiler: si algo falla
+// el número no se gasta, y dos confirmaciones a la vez esperan su turno.
+model Counter {
+  name String @id
+  last Int
 }
 
 // Marcas internas de la aplicación (ej. "esta migración de datos ya se hizo").

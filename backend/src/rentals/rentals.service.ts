@@ -9,6 +9,7 @@ import { acceptsColor } from '../common/categories';
 import { findUnprintable } from '../common/printable';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { syncCustomerLink } from '../customers/customer-link';
+import { nextNumber } from './numbering';
 import {
   assertPaymentFits,
   assertTotalCoversPaid,
@@ -396,9 +397,12 @@ export class RentalsService {
             firstPayment.amount,
           );
 
+        // Último bloqueo antes de escribir (ver nextNumber).
+        const number = await nextNumber(tx, isQuote ? 'quote' : 'rental');
         const created = await tx.rental.create({
           data: {
             clientName: data.clientName,
+            ...(isQuote ? { quoteNumber: number } : { rentalNumber: number }),
             createdById: createdById ?? null,
             clientPhone: data.clientPhone || '',
             status: isQuote ? 'PRESUPUESTO' : 'ACTIVO',
@@ -754,10 +758,14 @@ export class RentalsService {
             payment.amount,
           );
 
+        // Confirmar un presupuesto le da su Alquiler Nº; reabrir conserva el que tenía.
+        const rentalNumber =
+          current.rentalNumber ?? (await nextNumber(tx, 'rental'));
         await tx.rental.update({
           where: { id },
           data: {
             status: 'ACTIVO',
+            rentalNumber,
             returnedAt: null,
             cancelledAt: null,
             ...(payment

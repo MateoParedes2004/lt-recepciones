@@ -119,6 +119,10 @@ export interface Payment {
 
 export interface Rental {
   id: number;
+  /** Alquiler Nº (1, 2, 3…): se asigna al confirmarlo y no cambia. null = todavía es presupuesto. */
+  rentalNumber?: number | null;
+  /** Presupuesto Nº (serie aparte): se asigna al cargarlo como presupuesto. null = se cargó directo como alquiler. */
+  quoteNumber?: number | null;
   clientName: string;
   clientPhone?: string | null;
   eventDate: string;

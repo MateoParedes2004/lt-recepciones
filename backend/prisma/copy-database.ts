@@ -50,6 +50,7 @@ const TABLES = [
   'CheckoutIntent',
   'CheckoutIntentItem',
   'AppMeta',
+  'Counter',
   'Payment',
   'InvoiceSettings',
   'Invoice',
@@ -64,7 +65,7 @@ const TABLES = [
 const NOT_COPIED = ['_prisma_migrations'];
 
 // Columna con la que se ordena cada tabla (la clave primaria).
-const KEY: Record<string, string> = { AppMeta: 'key' };
+const KEY: Record<string, string> = { AppMeta: 'key', Counter: 'name' };
 const keyOf = (table: string) => KEY[table] ?? 'id';
 
 const CHUNK = 1000;

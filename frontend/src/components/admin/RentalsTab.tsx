@@ -8,6 +8,7 @@ import { formatInvoiceNumber, sharePdf } from "../../lib/invoice";
 import { useToast } from "./ToastProvider";
 import InvoiceFormModal from "./InvoiceFormModal";
 import WhatsappMessageModal from "./WhatsappMessageModal";
+import { hasNumber, rentalNumberLabel, searchedNumber } from "../../lib/rental-number";
 import type { Product, Rental, City, RentalPhase, PaymentMethod, CheckoutIntent, ShippingSettings, InvoiceSettingsView, LocateResult } from "../../types";
 import { quoteShipping } from "../../lib/shipping";
 import { MAX_COLOR_LENGTH, acceptsColor, describeWithColor } from "../../lib/manteles";
@@ -323,8 +324,10 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
 
   const visibleRentals = useMemo(() => {
     const term = searchRental.toLowerCase();
+    // También por número: "31", "#31" o "Nº 31" encuentra el Alquiler Nº 31 (o el Presupuesto Nº 31).
+    const number = searchedNumber(searchRental);
     return rentals
-      .filter((r) => r.clientName.toLowerCase().includes(term))
+      .filter((r) => r.clientName.toLowerCase().includes(term) || (number !== null && hasNumber(r, number)))
       .filter((r) => phaseFilter === "TODOS" || (phaseFilter === "SALDO" ? hasPendingBalance(r) : (r.phase ?? (r.status === "ACTIVO" ? "EN_USO" : r.status)) === phaseFilter))
       .sort((a, b) => {
         const pa = PHASE_ORDER[a.phase ?? (a.status === "ACTIVO" ? "EN_USO" : a.status)];
@@ -895,7 +898,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
       <div className="p-6 border-b border-slate-100 flex flex-col sm:flex-row justify-between gap-4">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-          <input type="text" placeholder="Buscar cliente..." aria-label="Buscar cliente" value={searchRental} onChange={(e) => setSearchRental(e.target.value)} className="pl-10 pr-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#004080] focus:outline-none w-full sm:w-64 text-slate-900" />
+          <input type="text" placeholder="Buscar cliente o Nº..." aria-label="Buscar cliente o número" value={searchRental} onChange={(e) => setSearchRental(e.target.value)} className="pl-10 pr-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#004080] focus:outline-none w-full sm:w-64 text-slate-900" />
         </div>
         <div className="flex items-center gap-3">
           <div className="flex items-center bg-slate-100 rounded-xl p-1" role="group" aria-label="Tipo de vista">
@@ -983,6 +986,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
              visibleRentals.map((rental) => (
                 <tr key={rental.id} className={`hover:bg-slate-50 transition-colors ${phaseOf(rental) === "ATRASADO" ? "bg-red-50/40" : ""}`}>
                   <td className="px-6 py-4">
+                    {rentalNumberLabel(rental) && <p className="text-xs font-semibold text-slate-400 tabular-nums">{rentalNumberLabel(rental)}</p>}
                     <p className="font-bold text-slate-900 text-lg">{rental.clientName}</p>
                     <p className="text-sm text-slate-500 mb-1">{rental.clientPhone || 'Sin teléfono'}</p>
                     {rental.createdBy?.name && <p className="text-xs text-slate-400 mb-1">Cargado por {rental.createdBy.name}</p>}
