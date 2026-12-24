@@ -2,7 +2,11 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AvailabilityService } from '../availability/availability.service';
-import { paraguayTodayIndex, toDayIndex } from '../common/timezone';
+import {
+  formatDayIndex,
+  paraguayTodayIndex,
+  toDayIndex,
+} from '../common/timezone';
 import { CreateRentalDto, RentalItemDto } from './dto/create-rental.dto';
 import { UpdateRentalDto } from './dto/update-rental.dto';
 import { acceptsColor } from '../common/categories';
@@ -10,6 +14,8 @@ import { findUnprintable } from '../common/printable';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { syncCustomerLink } from '../customers/customer-link';
 import { nextNumber } from './numbering';
+import { DamageDto } from './dto/damage.dto';
+import { assertDamagesFit, chargesOf, ownUnitsByProduct } from './damages';
 import {
   assertPaymentFits,
   assertTotalCoversPaid,
@@ -40,6 +46,14 @@ const RENTAL_INCLUDE = {
   payments: {
     orderBy: [{ paidAt: 'asc' }, { id: 'asc' }],
     include: { createdBy: { select: { name: true } } },
+  },
+  // Lo que volvió roto o faltó, con el producto y quién lo anotó.
+  damages: {
+    orderBy: { id: 'asc' },
+    include: {
+      product: { select: { name: true } },
+      createdBy: { select: { name: true } },
+    },
   },
 } satisfies Prisma.RentalInclude;
 
@@ -590,10 +604,11 @@ export class RentalsService {
         // se recalculó arriba cuando sí cambian), el total igual tiene que
         // reflejar el envío nuevo sobre el mismo subtotal de productos de
         // siempre. current.totalPrice ya incluye el envío viejo, así que
-        // restándolo queda el subtotal puro.
+        // restándolo queda el resto (productos y lo cobrado por roturas).
         if (touchesShipping && !data.items) {
-          const itemsSubtotal = Number(current.totalPrice) - Number(current.shippingPrice);
-          update.totalPrice = itemsSubtotal + shippingPrice;
+          const withoutShipping =
+            Number(current.totalPrice) - Number(current.shippingPrice);
+          update.totalPrice = withoutShipping + shippingPrice;
         }
 
         // Bajar el total por debajo de lo que el cliente ya pagó se rechaza.
@@ -621,10 +636,16 @@ export class RentalsService {
   // ------------------------------------------------- devolver / anular / reabrir
   // Ninguna de estas operaciones toca contadores de stock: como la
   // disponibilidad se calcula desde los alquileres ACTIVO, cambiar el estado
-  // alcanza para liberar (o volver a ocupar) las unidades.
+  // alcanza para liberar (o volver a ocupar) las unidades. Lo único que baja
+  // el stock físico es lo roto o faltante al devolver (applyDamages).
 
-  async markAsReturned(id: number) {
-    await this.prisma.$transaction(async (tx) => {
+  /** Devuelve el alquiler, con lo que volvió roto o faltante (opcional). */
+  async markAsReturned(
+    id: number,
+    damages: DamageDto[] = [],
+    createdById?: number,
+  ) {
+    const stockWarnings = await this.prisma.$transaction(async (tx) => {
       // Bloqueado como al pagar: el cliente se decide con el estado y los pagos finales.
       await this.lockRental(tx, id);
       // Actualización atómica condicionada al estado: si dos clics llegan casi
@@ -633,12 +654,36 @@ export class RentalsService {
         where: { id, status: 'ACTIVO' },
         data: { status: 'DEVUELTO', returnedAt: new Date() },
       });
-      // Devuelto y ya pagado completo: el cliente pasa a Clientes.
-      if (result.count > 0) await syncCustomerLink(tx, id);
+      if (result.count > 0) {
+        const warnings =
+          damages.length > 0
+            ? await this.applyDamages(tx, id, damages, createdById)
+            : [];
+        // Devuelto y ya pagado completo: el cliente pasa a Clientes.
+        await syncCustomerLink(tx, id);
+        return warnings;
+      }
+      if (damages.length > 0) {
+        // Las roturas no se pierden en silencio si alguien ya lo había devuelto.
+        const current = await tx.rental.findUnique({
+          where: { id },
+          select: { status: true },
+        });
+        if (current?.status === 'DEVUELTO') {
+          throw new ConflictException(
+            'Este alquiler ya estaba devuelto: anotá lo roto o faltante con el botón "Roturas" del alquiler.',
+          );
+        }
+        if (current)
+          throw new ConflictException(
+            'Solo se puede devolver un alquiler vigente.',
+          );
+      }
+      return [];
     });
     // Si no se actualizó nada: o no existe (findOneOrFail da 404) o ya estaba
     // devuelto/anulado (se devuelve tal cual, sin repetir nada).
-    return this.withPhase(await this.findOneOrFail(id));
+    return { ...this.withPhase(await this.findOneOrFail(id)), stockWarnings };
   }
 
   async cancel(id: number) {
@@ -726,12 +771,23 @@ export class RentalsService {
     const activated = await this.prisma.$transaction(
       async (tx) => {
         await this.lockRental(tx, id);
-        const current = await tx.rental.findUnique({ where: { id }, include: { items: true } });
+        const current = await tx.rental.findUnique({
+          where: { id },
+          include: { items: true, _count: { select: { damages: true } } },
+        });
         if (!current) throw new NotFoundException(`El alquiler con ID ${id} no existe.`);
         if (current.status === 'ACTIVO') return tx.rental.findUniqueOrThrow({ where: { id }, include: RENTAL_INCLUDE });
         if (!from.includes(current.status)) {
           throw new ConflictException(
             current.status === 'PRESUPUESTO' ? 'Es un presupuesto: usá "Confirmar".' : 'Este alquiler no es un presupuesto.',
+          );
+        }
+        // Lo roto o faltante ya bajó del stock: reabierto, esas unidades contarían
+        // dos veces (fuera del stock y ocupadas). Así, una rotura siempre es de un
+        // alquiler devuelto, que ya no cambia de productos.
+        if (current._count.damages > 0) {
+          throw new ConflictException(
+            'Este alquiler tiene roturas o faltantes anotados. Si la devolución fue un error, el dueño los borra en "Roturas" y después se puede reabrir.',
           );
         }
 
@@ -874,5 +930,164 @@ export class RentalsService {
       );
     }
     return this.withPhase(await this.findOneOrFail(rentalId));
+  }
+
+  // ------------------------------------------------------ roturas y faltantes
+
+  /** Anota roturas o faltantes en un alquiler ya devuelto (ver RentalDamage). */
+  async addDamages(
+    rentalId: number,
+    damages: DamageDto[],
+    createdById?: number,
+  ) {
+    const stockWarnings = await this.prisma.$transaction(async (tx) => {
+      await this.lockRental(tx, rentalId);
+      const current = await tx.rental.findUnique({
+        where: { id: rentalId },
+        select: { status: true },
+      });
+      if (!current)
+        throw new NotFoundException(
+          `El alquiler con ID ${rentalId} no existe.`,
+        );
+      if (current.status !== 'DEVUELTO') {
+        throw new ConflictException(
+          'Lo roto o faltante se anota al devolver el alquiler ("Marcar Devuelto") o después, con el alquiler ya devuelto.',
+        );
+      }
+      const warnings = await this.applyDamages(
+        tx,
+        rentalId,
+        damages,
+        createdById,
+      );
+      // Con el cobro de la rotura queda saldo: deja de contar en su cliente hasta que lo pague.
+      await syncCustomerLink(tx, rentalId);
+      return warnings;
+    });
+    return {
+      ...this.withPhase(await this.findOneOrFail(rentalId)),
+      stockWarnings,
+    };
+  }
+
+  /** Borra una rotura cargada por error (solo el dueño: lo controla el controlador). Deshace el stock y el cobro. */
+  async deleteDamage(rentalId: number, damageId: number) {
+    const deleted = await this.prisma.$transaction(async (tx) => {
+      await this.lockRental(tx, rentalId);
+      const damage = await tx.rentalDamage.findFirst({
+        where: { id: damageId, rentalId },
+        include: { rental: { select: { totalPrice: true } } },
+      });
+      if (!damage) return false;
+      if (damage.charge > 0) {
+        // Si ese cobro ya se pagó, primero hay que borrar el pago.
+        assertTotalCoversPaid(
+          Number(damage.rental.totalPrice) - damage.charge,
+          await this.paidSoFar(tx, rentalId),
+        );
+        await tx.rental.update({
+          where: { id: rentalId },
+          data: { totalPrice: { decrement: damage.charge } },
+        });
+      }
+      if (!damage.external) {
+        await this.availability.lockProducts(tx, [damage.productId]);
+        await tx.product.update({
+          where: { id: damage.productId },
+          data: { totalStock: { increment: damage.quantity } },
+        });
+      }
+      await tx.rentalDamage.delete({ where: { id: damageId } });
+      await syncCustomerLink(tx, rentalId);
+      return true;
+    });
+    if (!deleted) {
+      await this.findOneOrFail(rentalId); // 404 si el alquiler no existe
+      throw new NotFoundException(
+        'Esa rotura no existe (puede que ya la hayan borrado).',
+      );
+    }
+    return this.withPhase(await this.findOneOrFail(rentalId));
+  }
+
+  /**
+   * Guarda roturas o faltantes: nunca más que lo que llevó el alquiler, las
+   * unidades nuestras bajan del stock y lo cobrado se suma al total. Va dentro
+   * de una transacción que ya bloqueó el alquiler. Devuelve un aviso por cada
+   * producto con el que, con el stock que queda, algún alquiler vigente queda
+   * corto: la rotura igual se guarda (pasó), y así se completa a tiempo.
+   */
+  private async applyDamages(
+    tx: Prisma.TransactionClient,
+    rentalId: number,
+    damages: DamageDto[],
+    createdById?: number,
+  ): Promise<string[]> {
+    for (const d of damages) {
+      const bad = d.note ? findUnprintable(d.note) : [];
+      if (bad.length > 0) {
+        throw new BadRequestException(
+          `La nota de la rotura tiene caracteres que no se pueden guardar (${bad.join(' ')}). Usá solo letras, números y signos comunes.`,
+        );
+      }
+    }
+    const rental = await tx.rental.findUniqueOrThrow({
+      where: { id: rentalId },
+      select: { items: true, damages: true },
+    });
+    const own = ownUnitsByProduct(damages);
+    // Mismo orden de bloqueo que al reservar: alquiler, después productos.
+    await this.availability.lockProducts(tx, [...own.keys()]);
+    const products = await tx.product.findMany({
+      where: { id: { in: damages.map((d) => d.productId) } },
+      select: { id: true, name: true, totalStock: true },
+    });
+    const byId = new Map(products.map((p) => [p.id, p]));
+    assertDamagesFit(
+      rental.items,
+      [...rental.damages, ...damages],
+      (id) => byId.get(id)?.name ?? `ID ${id}`,
+    );
+    const warnings: string[] = [];
+    for (const [productId, quantity] of own) {
+      const product = byId.get(productId)!;
+      if (product.totalStock < quantity) {
+        throw new ConflictException(
+          `El stock de "${product.name}" es ${product.totalStock}: no se pueden descontar ${quantity} rotas o faltantes. Revisá el stock en Productos.`,
+        );
+      }
+      await tx.product.update({
+        where: { id: productId },
+        data: { totalStock: { decrement: quantity } },
+      });
+      // La misma cuenta con la que Productos no deja bajar el stock a mano.
+      const left = product.totalStock - quantity;
+      const { peak, day } = await this.availability.futurePeak(tx, productId);
+      if (peak > left) {
+        warnings.push(
+          `Ojo: de "${product.name}" quedan ${left} y hay alquileres vigentes que necesitan ${peak} a la vez${day !== null ? ` (el ${formatDayIndex(day)})` : ''}. Completalos con otra empresa o ajustalos.`,
+        );
+      }
+    }
+    const charges = chargesOf(damages.map((d) => ({ charge: d.charge ?? 0 })));
+    if (charges > 0) {
+      await tx.rental.update({
+        where: { id: rentalId },
+        data: { totalPrice: { increment: charges } },
+      });
+    }
+    await tx.rentalDamage.createMany({
+      data: damages.map((d) => ({
+        rentalId,
+        productId: d.productId,
+        quantity: d.quantity,
+        external: d.external === true,
+        charge: d.charge ?? 0,
+        note: d.note ?? null,
+        createdById: createdById ?? null,
+      })),
+    });
+    return warnings;
   }
 }

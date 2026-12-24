@@ -117,6 +117,21 @@ export interface Payment {
   createdBy?: { name: string } | null;
 }
 
+/** Algo que volvió roto o faltante en la devolución. Las unidades nuestras bajaron del stock; charge se sumó al total. */
+export interface RentalDamage {
+  id: number;
+  productId: number;
+  quantity: number;
+  /** Unidades de otra empresa (no son nuestro stock). */
+  external: boolean;
+  /** Lo que se le cobra al cliente, en Gs. (0 = no se cobra). */
+  charge: number;
+  note?: string | null;
+  createdAt: string;
+  product?: { name: string } | null;
+  createdBy?: { name: string } | null;
+}
+
 export interface Rental {
   id: number;
   /** Alquiler Nº (1, 2, 3…): se asigna al confirmarlo y no cambia. null = todavía es presupuesto. */
@@ -172,6 +187,8 @@ export interface Rental {
   createdBy?: { name: string } | null;
   /** Facturas emitidas por este alquiler, la más nueva primero. */
   invoices?: RentalInvoiceSummary[];
+  /** Lo roto o faltante en la devolución (el cobro ya está en totalPrice). */
+  damages?: RentalDamage[];
 }
 
 // ==========================================

@@ -22,6 +22,9 @@ export default function ProductsTab({ products, categories, fetchData, isLoading
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string>("");
   const [formData, setFormData] = useState({ name: "", description: "", price: "", categoryId: "", totalStock: "" });
+  // Stock con el que se abrió el formulario de edición: si no se toca, no se manda. El stock
+  // también baja solo (roturas en la devolución) y mandar el número viejo lo pisaría.
+  const [openedStock, setOpenedStock] = useState("");
 
   // La vista previa de una foto nueva (handleImageChange) es un blob: URL que
   // el navegador guarda en memoria hasta que lo liberamos a mano — si no, cada
@@ -84,7 +87,7 @@ export default function ProductsTab({ products, categories, fetchData, isLoading
       const formDataToSend = new FormData();
       formDataToSend.append("name", formData.name); formDataToSend.append("description", formData.description);
       formDataToSend.append("pricePerDay", formData.price); formDataToSend.append("categoryId", formData.categoryId);
-      formDataToSend.append("totalStock", formData.totalStock);
+      if (!editingId || formData.totalStock !== openedStock) formDataToSend.append("totalStock", formData.totalStock);
       if (imageFile) formDataToSend.append("image", imageFile);
 
       const method = editingId ? "PUT" : "POST"; const endpoint = editingId ? `/products/${editingId}` : "/products";
@@ -100,6 +103,7 @@ export default function ProductsTab({ products, categories, fetchData, isLoading
     const physicalTotal = product.totalStock || 0;
     setEditingId(product.id);
     setFormData({ name: product.name, description: product.description ?? "", price: product.pricePerDay.toString(), categoryId: product.categoryId.toString(), totalStock: physicalTotal.toString() });
+    setOpenedStock(physicalTotal.toString());
     setImagePreview(product.imageUrl ? getImageUrl(product.imageUrl) : ""); setImageFile(null); setIsModalOpen(true);
   };
 

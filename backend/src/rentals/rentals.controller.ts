@@ -7,6 +7,7 @@ import { CreateRentalDto } from './dto/create-rental.dto';
 import { UpdateRentalDto } from './dto/update-rental.dto';
 import { ConfirmRentalDto } from './dto/confirm-rental.dto';
 import { CreatePaymentDto } from './dto/create-payment.dto';
+import { AddDamagesDto, ReturnRentalDto } from './dto/damage.dto';
 import { RentalAvailabilityQueryDto } from './dto/availability-query.dto';
 import { ProductHoldersQueryDto } from './dto/product-holders-query.dto';
 
@@ -55,9 +56,18 @@ export class RentalsController {
     return this.rentalsService.update(id, data);
   }
 
+  // Devolver, con lo que volvió roto o faltante (opcional).
   @Put(':id/return')
-  markAsReturned(@Param('id', ParseIntPipe) id: number) {
-    return this.rentalsService.markAsReturned(id);
+  markAsReturned(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() data: ReturnRentalDto,
+    @Req() req: Request & { user: AuthenticatedUser },
+  ) {
+    return this.rentalsService.markAsReturned(
+      id,
+      data?.damages ?? [],
+      req.user.sub,
+    );
   }
 
   @Patch(':id/cancel')
@@ -100,6 +110,26 @@ export class RentalsController {
     @Param('paymentId', ParseIntPipe) paymentId: number,
   ) {
     return this.rentalsService.deletePayment(id, paymentId);
+  }
+
+  // Roturas y faltantes de un alquiler devuelto. Anotar: dueño y Vendedor.
+  @Post(':id/damages')
+  addDamages(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() data: AddDamagesDto,
+    @Req() req: Request & { user: AuthenticatedUser },
+  ) {
+    return this.rentalsService.addDamages(id, data.damages, req.user.sub);
+  }
+
+  // Borrar una rotura cargada por error (devuelve el stock y saca el cobro): solo el dueño, como los pagos.
+  @AllowRoles()
+  @Delete(':id/damages/:damageId')
+  deleteDamage(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('damageId', ParseIntPipe) damageId: number,
+  ) {
+    return this.rentalsService.deleteDamage(id, damageId);
   }
 
   // Solo borra presupuestos; un alquiler confirmado se anula (queda en el historial).

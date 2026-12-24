@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Trash2, Search, X, CheckCircle, CalendarDays, PlusCircle, MapPin, Pencil, Ban, RotateCcw, TriangleAlert, List, LayoutGrid, ChevronDown, ChevronUp, Users, Star, FileText, Receipt, BadgeCheck, Navigation, LocateFixed, StickyNote, MessageCircle } from "lucide-react";
+import { Plus, Trash2, Search, X, CheckCircle, CalendarDays, PlusCircle, MapPin, Pencil, Ban, RotateCcw, TriangleAlert, List, LayoutGrid, ChevronDown, ChevronUp, Users, Star, FileText, Receipt, BadgeCheck, Navigation, LocateFixed, StickyNote, MessageCircle, PackageX } from "lucide-react";
 import { apiFetch, readApiError } from "../../lib/api";
 import { formatInvoiceNumber, sharePdf } from "../../lib/invoice";
 import { useToast } from "./ToastProvider";
@@ -18,6 +18,8 @@ import RentalsCalendar from "./RentalsCalendar";
 import ProductCombobox, { type ComboboxOption } from "./ProductCombobox";
 import PendingOrdersPanel from "./PendingOrdersPanel";
 import PaymentsModal, { PaymentMethodPicker } from "./PaymentsModal";
+import DamagesModal from "./DamagesModal";
+import { damageCharges, damageLabel } from "../../lib/damages";
 import { balanceOf, paidOf, paidPercent, hasPendingBalance } from "../../lib/payments";
 
 const formatPYG = (amount: number) => `Gs. ${amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
@@ -308,6 +310,8 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
   const [confirmMethod, setConfirmMethod] = useState<PaymentMethod | null>(null);
   // Alquiler con la ventana de pagos abierta (lista y registrar un pago).
   const [paymentsRental, setPaymentsRental] = useState<Rental | null>(null);
+  // Devolución (con lo roto o faltante, opcional) o roturas de un alquiler ya devuelto.
+  const [damagesFor, setDamagesFor] = useState<{ rental: Rental; mode: "return" | "add" } | null>(null);
   const [isConfirming, setIsConfirming] = useState(false);
   // Productos de los que faltan unidades PROPIAS para confirmar ese presupuesto (se calcula al abrir la ventana).
   const [confirmShort, setConfirmShort] = useState<{ rentalId: number; items: Shortage[] } | null>(null);
@@ -575,8 +579,10 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
   const formTotal = useMemo(() => {
     const itemsSubtotal = rentalForm.items.reduce((sum, item) => sum + (Number(item.unitPrice) || 0) * (Number(item.quantity) || 0), 0);
     const shipping = Number(rentalForm.shippingPrice) || 0;
-    return { itemsSubtotal, shipping, total: itemsSubtotal + shipping };
-  }, [rentalForm.items, rentalForm.shippingPrice]);
+    // Lo cobrado por roturas sigue en el total (el servidor lo suma igual al guardar).
+    const damages = editingRental ? damageCharges(editingRental) : 0;
+    return { itemsSubtotal, shipping, damages, total: itemsSubtotal + shipping + damages };
+  }, [rentalForm.items, rentalForm.shippingPrice, editingRental]);
 
   // Al chocar con el stock, muestra (o esconde) exactamente qué otros alquileres
   // tienen reservadas las unidades de ese producto en esas fechas.
@@ -763,24 +769,27 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
     } catch { toast.error("Error de conexión. Revisá tu internet e intentá de nuevo."); } finally { setIsSavingRental(false); }
   };
 
-  // Devolver, anular y reabrir no tocan contadores: el servidor calcula la
-  // disponibilidad desde el estado de cada alquiler, así que solo cambia el estado.
-  const changeStatus = async (r: Rental, action: "return" | "cancel" | "reopen" | "discard") => {
+  // Anular y reabrir no tocan contadores: el servidor calcula la disponibilidad
+  // desde el estado de cada alquiler, así que solo cambia el estado. Devolver va
+  // por DamagesModal (puede anotar lo roto o faltante, que sí baja el stock).
+  const changeStatus = async (r: Rental, action: "cancel" | "reopen" | "discard") => {
     const invoice = currentInvoice(r);
     const invoiceWarning = invoice ? `\n\nOjo: tiene la factura ${formatInvoiceNumber(invoice)}. Anulala aparte en Factura Electrónica (hasta 48 h después de emitida).` : "";
     const texts = {
-      return: { confirm: "¿Confirmás que el cliente devolvió todos los productos? Las unidades quedan libres de nuevo.", ok: "Devolución registrada: las unidades quedaron libres.", fail: "No se pudo registrar la devolución" },
       cancel: { confirm: `¿Anular el alquiler de ${r.clientName}? Las unidades reservadas quedan libres y el alquiler deja de contar en las estadísticas.${paidOf(r) > 0 ? ` Lo que pagó (${formatPYG(paidOf(r))}) queda como cobrado: la seña no se devuelve.` : ""}${invoiceWarning}`, ok: "Alquiler anulado: las unidades quedaron libres.", fail: "No se pudo anular el alquiler" },
       reopen: { confirm: `¿Reabrir el alquiler de ${r.clientName}? Vuelve a ocupar sus unidades (se comprueba que sigan libres).`, ok: "Alquiler reabierto.", fail: "No se pudo reabrir el alquiler" },
       discard: { confirm: `¿Descartar el presupuesto de ${r.clientName}? Se borra definitivamente.`, ok: "Presupuesto descartado.", fail: "No se pudo descartar el presupuesto" },
     }[action];
+    // Lo roto ya bajó del stock: el servidor no reabre un alquiler con roturas (contarían dos veces).
+    if (action === "reopen" && r.damages?.length) {
+      toast.error("Tiene roturas o faltantes anotados. Si la devolución fue un error, el dueño los borra en «Roturas» y después se puede reabrir.");
+      return;
+    }
     if (!window.confirm(texts.confirm)) return;
     try {
-      const res = action === "return"
-        ? await apiFetch(`/rentals/${r.id}/return`, { method: "PUT" })
-        : action === "discard"
-          ? await apiFetch(`/rentals/${r.id}`, { method: "DELETE" })
-          : await apiFetch(`/rentals/${r.id}/${action}`, { method: "PATCH" });
+      const res = action === "discard"
+        ? await apiFetch(`/rentals/${r.id}`, { method: "DELETE" })
+        : await apiFetch(`/rentals/${r.id}/${action}`, { method: "PATCH" });
       if (res.ok) { fetchData(); toast.success(texts.ok); }
       else toast.error(`${texts.fail}: ${await readApiError(res)}`);
     } catch { toast.error("Error de conexión. Revisá tu internet e intentá de nuevo."); }
@@ -1039,9 +1048,15 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                         </li>
                       ))}
                     </ul>
+                    {(rental.damages?.length ?? 0) > 0 && (
+                      <p className="mt-1.5 text-[11px] font-bold text-red-700 flex gap-1 max-w-56">
+                        <PackageX className="w-3.5 h-3.5 shrink-0" /><span className="min-w-0 wrap-break-word">Roto o faltante: {rental.damages!.map(damageLabel).join(", ")}</span>
+                      </p>
+                    )}
                   </td>
                   <td className="px-6 py-4">
                     <p className={`font-bold ${rental.status === "CANCELADO" ? "text-slate-400 line-through" : "text-slate-900"}`}>{formatPYG(Number(rental.totalPrice))}</p>
+                    {damageCharges(rental) > 0 && <p className="text-[11px] text-red-700">Incluye roturas {formatPYG(damageCharges(rental))}</p>}
                     <PaymentInfo rental={rental} onOpen={() => setPaymentsRental(rental)} />
                     <ExternalInfo rental={rental} />
                   </td>
@@ -1079,7 +1094,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                         );
                       })()}
                       {rental.status === "ACTIVO" && (
-                        <button onClick={() => changeStatus(rental, "return")} className="flex items-center justify-end w-full text-sm font-bold text-emerald-600 hover:text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-3 py-2 rounded-lg transition-colors cursor-pointer">
+                        <button onClick={() => setDamagesFor({ rental, mode: "return" })} className="flex items-center justify-end w-full text-sm font-bold text-emerald-600 hover:text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-3 py-2 rounded-lg transition-colors cursor-pointer">
                           <CheckCircle className="w-4 h-4 mr-1" /> Marcar Devuelto
                         </button>
                       )}
@@ -1101,6 +1116,11 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                           className="flex items-center justify-end w-full text-sm font-bold text-amber-700 hover:text-amber-800 bg-amber-50 hover:bg-amber-100 px-3 py-2 rounded-lg transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                         >
                           <Star className="w-4 h-4 mr-1" /> Pedir reseña
+                        </button>
+                      )}
+                      {rental.status === "DEVUELTO" && (
+                        <button onClick={() => setDamagesFor({ rental, mode: "add" })} title="Anotar o ver lo que volvió roto o faltante" className="flex items-center justify-end w-full text-sm font-bold text-slate-600 hover:text-slate-800 bg-slate-50 hover:bg-slate-100 px-3 py-2 rounded-lg transition-colors cursor-pointer">
+                          <PackageX className="w-4 h-4 mr-1" /> Roturas{rental.damages?.length ? ` (${rental.damages.length})` : ""}
                         </button>
                       )}
                       {(rental.status === "DEVUELTO" || rental.status === "CANCELADO") && (
@@ -1461,6 +1481,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                 <div className="bg-[#e8f0f8] p-4 rounded-2xl border border-[#004080]/15 space-y-1">
                   <div className="flex justify-between text-sm text-slate-600"><span>Subtotal productos</span><span>{formatPYG(formTotal.itemsSubtotal)}</span></div>
                   <div className="flex justify-between text-sm text-slate-600"><span>Envío</span><span>{formTotal.shipping > 0 ? formatPYG(formTotal.shipping) : "—"}</span></div>
+                  {formTotal.damages > 0 && <div className="flex justify-between text-sm text-slate-600"><span>Roturas o faltantes</span><span>{formatPYG(formTotal.damages)}</span></div>}
                   <div className="flex justify-between text-base font-bold text-[#004080] pt-1 border-t border-[#004080]/15"><span>Total</span><span>{formatPYG(formTotal.total)}</span></div>
                   {editingRental ? (
                     // Al editar, la seña ya no se toca acá: cada pago se registra (y se corrige) en "Ver pagos".
@@ -1586,6 +1607,10 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
 
       {paymentsRental && (
         <PaymentsModal rental={paymentsRental} canDelete={canDeletePayments} onClose={() => setPaymentsRental(null)} onChanged={fetchData} />
+      )}
+      {damagesFor && (
+        // Borrar una rotura es del dueño, como borrar un pago.
+        <DamagesModal rental={damagesFor.rental} mode={damagesFor.mode} canDelete={canDeletePayments} onClose={() => setDamagesFor(null)} onChanged={fetchData} />
       )}
       {messagingRental && <WhatsappMessageModal rental={messagingRental} onClose={() => setMessagingRental(null)} />}
       {invoicingRental && (

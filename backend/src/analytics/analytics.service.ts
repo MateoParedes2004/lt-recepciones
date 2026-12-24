@@ -528,6 +528,13 @@ export class AnalyticsService {
           include: {
             items: { include: { product: { include: { category: true } } } },
             city: true,
+            damages: {
+              select: {
+                quantity: true,
+                charge: true,
+                product: { select: { name: true } },
+              },
+            },
           },
         }),
         // Los pedidos de WhatsApp no tienen "fecha de evento", solo el momento
@@ -844,6 +851,25 @@ export class AnalyticsService {
       }
       if (conTerceros) alquileresConTerceros += 1;
     }
+    // Lo que volvió roto o faltó en los alquileres del período (ver
+    // RentalDamage). Lo cobrado al cliente ya está dentro de los ingresos.
+    let unidadesRotas = 0;
+    let cobroRoturas = 0;
+    const rotasPorProducto = new Map<string, number>();
+    for (const r of alquileres) {
+      for (const d of r.damages) {
+        unidadesRotas += d.quantity;
+        cobroRoturas += d.charge;
+        rotasPorProducto.set(
+          d.product.name,
+          (rotasPorProducto.get(d.product.name) ?? 0) + d.quantity,
+        );
+      }
+    }
+    const roturasTop = [...rotasPorProducto]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([nombre, cantidad]) => ({ nombre, cantidad }));
     const totalVisitas = visitas.reduce((acc, v) => acc + v.count, 0);
     const totalVisitasAnterior = visitasPrevias.reduce(
       (acc, v) => acc + v.count,
@@ -949,6 +975,9 @@ export class AnalyticsService {
       unidadesTerceros,
       alquileresConTerceros,
       terceroSinCosto,
+      unidadesRotas,
+      cobroRoturas,
+      roturasTop,
       picoBucket,
       picoVisitas,
       picoAlquileres,

@@ -33,6 +33,7 @@ model Product {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   rentalItems RentalItem[]
+  damages     RentalDamage[]
 
   // Baja lógica: se usa en vez de borrar de verdad cuando el producto ya
   // tiene alquileres asociados, para no perder el detalle histórico ni
@@ -69,6 +70,7 @@ model User {
   invoices  Invoice[]
   rentals   Rental[]
   payments  Payment[]
+  damages   RentalDamage[]
 }
 
 // ==========================================
@@ -154,6 +156,7 @@ model Rental {
 
   // Pagos del cliente (seña, saldo…). Lo pagado es la suma; nunca supera totalPrice.
   payments    Payment[]
+  damages     RentalDamage[]
 
   // Paradas de reparto que lo incluyen (una de entrega y otra de retiro por cada ruta que se guardó).
   deliveryStops DeliveryStop[]
@@ -414,6 +417,37 @@ model Payment {
 
   @@index([rentalId])
   @@index([paidAt])
+}
+
+// Lo que volvió roto o faltó en la devolución de un alquiler. Se anota al
+// devolverlo o después (el alquiler tiene que estar DEVUELTO). Al anotarlo:
+// - si las unidades son nuestras (external = false), bajan del stock físico
+//   del producto (Product.totalStock): ya no se pueden reservar. Si se reparan
+//   o se reponen, se sube el stock en Productos;
+// - lo que se le cobra al cliente (charge, 0 = no se cobra) se suma al total
+//   del alquiler: queda como saldo y se paga con los pagos de siempre.
+// Borrarla (cargada por error, solo el dueño) deshace las dos cosas. Un alquiler
+// con roturas no se reabre: esas unidades contarían dos veces (fuera del stock
+// y ocupadas); si la devolución fue un error, primero se borran.
+model RentalDamage {
+  id          Int      @id @default(autoincrement())
+  rentalId    Int
+  rental      Rental   @relation(fields: [rentalId], references: [id], onDelete: Cascade)
+  productId   Int
+  product     Product  @relation(fields: [productId], references: [id])
+  quantity    Int
+  // Unidades traídas de otra empresa (RentalItem.externalQuantity): no son
+  // nuestro stock; se arregla con esa empresa.
+  external    Boolean  @default(false)
+  charge      Int      @default(0) // Guaraníes que se le cobran al cliente (0 = no se cobra)
+  note        String?
+  // Quién la anotó.
+  createdById Int?
+  createdBy   User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime @default(now())
+
+  @@index([rentalId])
+  @@index([productId])
 }
 
 // Cliente real del negocio: alguien con al menos un alquiler terminado

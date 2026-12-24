@@ -4,7 +4,8 @@ import { SetMetadata } from '@nestjs/common';
  * Roles del panel:
  *  - ADMIN: el dueño. Entra a todo, siempre.
  *  - VENDEDOR: presupuestos, alquileres, pedidos por WhatsApp, anular,
- *    facturar y clientes (sin ver lo que gastó cada uno). No ve ingresos ni
+ *    facturar, anotar roturas en la devolución (bajan el stock; borrarlas es
+ *    del dueño) y clientes (sin ver lo que gastó cada uno). No ve ingresos ni
  *    estadísticas, no toca el catálogo, las zonas, la galería, las rutas ni
  *    los usuarios.
  *

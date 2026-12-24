@@ -3,6 +3,7 @@
 // acá se repiten solo para mostrar la vista previa y avisar errores antes de enviar.
 import type { IvaRate, Rental } from "../types";
 import { describeWithColor } from "./manteles";
+import { damageLabel } from "./damages";
 
 /** 1705000 → "1.705.000" */
 export const formatThousands = (n: number) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
@@ -77,7 +78,7 @@ export function computeTotals(lines: Pick<InvoiceLine, "quantity" | "unitPrice" 
 /**
  * Las líneas de un alquiler tal como van en la factura o el presupuesto: un
  * renglón por producto con su precio del alquiler, y el envío como
- * "Transporte" (igual que en el talonario).
+ * "Transporte" (igual que en el talonario). Lo cobrado por roturas, aparte.
  */
 export function linesFromRental(rental: Rental): InvoiceLine[] {
   const lines: InvoiceLine[] = rental.items.map((item) => ({
@@ -90,6 +91,10 @@ export function linesFromRental(rental: Rental): InvoiceLine[] {
   }));
   const shipping = Math.round(Number(rental.shippingPrice ?? 0));
   if (shipping > 0) lines.push({ description: "Transporte", quantity: 1, unitPrice: shipping, ivaRate: 10, productId: null });
+  // Lo cobrado por roturas o faltantes está en el total del alquiler: va como un renglón más.
+  for (const d of rental.damages ?? []) {
+    if (d.charge > 0) lines.push({ description: `Reposición por rotura o faltante: ${damageLabel(d)}`.slice(0, 150), quantity: 1, unitPrice: d.charge, ivaRate: 10, productId: null });
+  }
   return lines;
 }
 

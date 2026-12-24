@@ -52,6 +52,7 @@ const TABLES = [
   'AppMeta',
   'Counter',
   'Payment',
+  'RentalDamage',
   'InvoiceSettings',
   'Invoice',
   'InvoiceItem',

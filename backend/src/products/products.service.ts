@@ -145,15 +145,17 @@ export class ProductsService {
         // Con el producto bloqueado, ningún alquiler nuevo puede colarse entre
         // la comprobación de abajo y la escritura.
         await this.availability.lockProducts(tx, [id]);
-        const exists = await tx.product.findUnique({
+        const current = await tx.product.findUnique({
           where: { id },
-          select: { id: true },
+          select: { totalStock: true },
         });
-        if (!exists)
+        if (!current)
           throw new NotFoundException(`El producto con ID ${id} no existe.`);
 
+        // Subirlo siempre se puede: una rotura puede haberlo dejado por debajo
+        // de lo reservado y las unidades arregladas vuelven de a poco.
         const { peak, day } = await this.availability.futurePeak(tx, id);
-        if (newTotal < peak) {
+        if (newTotal < peak && newTotal < current.totalStock) {
           throw new BadRequestException(
             `No podés bajar el stock total a ${newTotal}: hay alquileres vigentes que necesitan hasta ${peak} unidades a la vez` +
               `${day !== null ? ` (el ${formatDayIndex(day)})` : ''}. Ajustá o anulá esos alquileres primero.`,

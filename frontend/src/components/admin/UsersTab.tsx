@@ -20,7 +20,7 @@ interface PanelUser {
 
 const ROLE_HELP: Record<Role, string> = {
   ADMIN: "Entra a todo: ingresos, estadísticas, catálogo, rutas y usuarios.",
-  VENDEDOR: "Presupuestos, alquileres, clientes, pedidos por WhatsApp, anular y facturar. No ve ingresos ni toca el catálogo.",
+  VENDEDOR: "Presupuestos, alquileres, roturas en la devolución, clientes, pedidos por WhatsApp, anular y facturar. No ve ingresos ni toca el catálogo.",
 };
 
 /** Contraseña inicial fácil de dictar (sin 0/O, 1/l/I), para pasársela a la persona. */

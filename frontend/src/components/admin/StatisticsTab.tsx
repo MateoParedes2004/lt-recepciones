@@ -187,6 +187,10 @@ interface Kpis {
   unidadesTerceros?: number;
   alquileresConTerceros?: number;
   terceroSinCosto?: number;
+  // Lo que volvió roto o faltante en la devolución (opcional, igual que lo de terceros).
+  unidadesRotas?: number;
+  cobroRoturas?: number;
+  roturasTop?: { nombre: string; cantidad: number }[];
 }
 
 interface KpisAnteriores { totalIngresos: number; totalAlquileres: number; ticketPromedio: number; totalVisitas: number; clientesRepitenPct: number }
@@ -523,6 +527,17 @@ export default function StatisticsTab() {
               `Ingresos menos este gasto: ${formatPYG(kpis?.gananciaNeta ?? kpis?.totalIngresos ?? 0)}`,
               `${kpis?.unidadesTerceros ?? 0} ${kpis?.unidadesTerceros === 1 ? "unidad alquilada" : "unidades alquiladas"} a terceros en ${kpis?.alquileresConTerceros} ${kpis?.alquileresConTerceros === 1 ? "alquiler" : "alquileres"}`,
               (kpis?.terceroSinCosto ?? 0) > 0 ? `Faltan cargar ${kpis?.terceroSinCosto} ${kpis?.terceroSinCosto === 1 ? "costo" : "costos"}: la ganancia real es menor` : "",
+            ].filter(Boolean).join(" · ")}
+          />
+        )}
+        {(kpis?.unidadesRotas ?? 0) > 0 && (
+          <KpiCard
+            label="Roto o faltante"
+            value={`${kpis?.unidadesRotas} ${kpis?.unidadesRotas === 1 ? "unidad" : "unidades"}`}
+            delta={null}
+            note={[
+              (kpis?.roturasTop ?? []).map((r) => `${r.cantidad} ${r.nombre}`).join(", "),
+              (kpis?.cobroRoturas ?? 0) > 0 ? `Cobro por roturas: ${formatPYG(kpis?.cobroRoturas ?? 0)} (incluido en Ingresos)` : "No se le cobró al cliente",
             ].filter(Boolean).join(" · ")}
           />
         )}
