@@ -1,14 +1,17 @@
 "use client";
 
-import { useState, useRef } from "react";
-import { Upload, Trash2, Eye, EyeOff, Loader2, Camera, Pencil, X, Check } from "lucide-react";
+import { useEffect, useState, useRef } from "react";
+import { createPortal } from "react-dom";
+import { Upload, Trash2, Eye, EyeOff, Loader2, Camera, Pencil, Check } from "lucide-react";
 import { apiFetch, readApiError } from "../../lib/api";
-import { GALLERY_EVENT_TYPES } from "../../lib/gallery";
+import { ANY_EVENT_TYPE, GALLERY_EVENT_TYPES, eventPhotoUrls } from "../../lib/gallery";
+import { photosProblem } from "../../lib/photo-upload";
+import GalleryEventModal, { confirmDeleteEvent } from "./GalleryEventModal";
 import { useToast } from "./ToastProvider";
 import type { GalleryImage } from "../../types";
 
 const ALL = "Todas";
-const UNCLASSIFIED = "Sin clasificar";
+const typeOf = (event: GalleryImage) => event.eventType || ANY_EVENT_TYPE;
 
 export default function GalleryTab({ gallery, fetchData, isLoadingData }: { gallery: GalleryImage[], fetchData: () => void, isLoadingData: boolean }) {
   const toast = useToast();
@@ -16,26 +19,27 @@ export default function GalleryTab({ gallery, fetchData, isLoadingData }: { gall
   const [uploadTitle, setUploadTitle] = useState("");
   const [uploadEventType, setUploadEventType] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
-  // Qué foto se está editando (título/tipo) en este momento, para mostrarle
-  // el formulario solo a esa tarjeta. null = ninguna.
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [isSavingEdit, setIsSavingEdit] = useState(false);
-  // Filtro de la grilla: "todas", "sin clasificar" o un tipo de evento.
+  // El evento abierto en la ventana de edición, o null.
+  const [editing, setEditing] = useState<GalleryImage | null>(null);
+  // Varias fotos recién elegidas, esperando que se diga si son de un solo evento.
+  const [pendingFiles, setPendingFiles] = useState<File[] | null>(null);
+  // Filtro de la grilla: "todas" o un tipo de evento.
   const [filter, setFilter] = useState<string>(ALL);
   // Modo "Seleccionar": tocar una foto la marca para ponerle el tipo de
   // evento a varias de una vez (en vez de abrir el editor foto por foto).
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [bulkType, setBulkType] = useState<string>(GALLERY_EVENT_TYPES[0]);
+  const [bulkType, setBulkType] = useState("");
   const [isBulkSaving, setIsBulkSaving] = useState(false);
 
-  const unclassified = gallery.filter((g) => !g.eventType);
-  const countOf = (f: string) => f === ALL ? gallery.length : f === UNCLASSIFIED ? unclassified.length : gallery.filter((g) => g.eventType === f).length;
-  const shown = filter === ALL ? gallery : filter === UNCLASSIFIED ? unclassified : gallery.filter((g) => g.eventType === filter);
-  // Si el filtro elegido se quedó sin fotos (ej. se clasificaron todas), se
+  const ofType = (f: string) => f === ALL ? gallery : gallery.filter((g) => typeOf(g) === f);
+  // Filtrar solo hace falta si hay fotos de más de un tipo.
+  const types = [ANY_EVENT_TYPE, ...GALLERY_EVENT_TYPES].filter((t) => ofType(t).length > 0);
+  const filters = types.length > 1 ? [ALL, ...types] : [ALL];
+  // Si el filtro elegido se quedó sin fotos (ej. se les cambió el tipo), se
   // vuelve a mostrar todo en vez de dejar una grilla vacía sin explicación.
-  const effectiveFilter = filter !== ALL && shown.length === 0 ? ALL : filter;
-  const visibleGallery = effectiveFilter === filter ? shown : gallery;
+  const effectiveFilter = filters.includes(filter) ? filter : ALL;
+  const visibleGallery = ofType(effectiveFilter);
 
   // Solo cuentan las fotos marcadas que todavía existen (una puede haberse
   // borrado desde otra pestaña mientras estaba seleccionada).
@@ -56,14 +60,14 @@ export default function GalleryTab({ gallery, fetchData, isLoadingData }: { gall
         const res = await apiFetch(`/gallery/${id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ eventType: bulkType }),
+          body: JSON.stringify({ eventType: bulkType || null }),
         });
         if (!res.ok) throw new Error(await readApiError(res));
       }));
       const failed = results.filter((r) => r.status === "rejected").length;
       const done = results.length - failed;
       if (done > 0) fetchData();
-      if (failed === 0) toast.success(`${done} foto${done === 1 ? "" : "s"} clasificada${done === 1 ? "" : "s"} como "${bulkType}".`);
+      if (failed === 0) toast.success(`${done} foto${done === 1 ? "" : "s"} clasificada${done === 1 ? "" : "s"} como "${bulkType || ANY_EVENT_TYPE}".`);
       else toast.error(`${done} foto${done === 1 ? "" : "s"} clasificada${done === 1 ? "" : "s"}, pero ${failed} no se pudo guardar. Revisá e intentá de nuevo con esas.`);
       // Si falló alguna, queda seleccionada para reintentar solo esa.
       if (failed === 0) exitSelectMode();
@@ -73,22 +77,25 @@ export default function GalleryTab({ gallery, fetchData, isLoadingData }: { gall
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+  const handleFilesChosen = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = ""; // para poder volver a elegir las mismas
+    if (files.length === 0) return;
+    const problem = photosProblem(files);
+    if (problem) return toast.error(problem);
+    if (files.length > 1) setPendingFiles(files);
+    else upload(files, false);
+  };
 
+  const upload = async (files: File[], sameEvent: boolean) => {
+    setPendingFiles(null);
     setIsUploading(true);
     const formData = new FormData();
-
-    // 👇 Agregamos TODAS las imágenes seleccionadas al formulario
-    Array.from(files).forEach((file) => {
-      formData.append("images", file);
-    });
-
+    files.forEach((file) => formData.append("images", file));
+    if (sameEvent) formData.append("sameEvent", "true");
     if (uploadTitle) formData.append("title", uploadTitle);
-    // El tipo de evento se aplica a todo el lote (todas las fotos que se
-    // suben juntas suelen ser del mismo evento). Si se deja "Sin clasificar"
-    // no se manda el campo, en vez de mandar un valor que el backend rechace.
+    // "Todo tipo de eventos" es no tener tipo: no se manda el campo, en vez de
+    // mandar un valor que el backend rechace.
     if (uploadEventType) formData.append("eventType", uploadEventType);
 
     try {
@@ -100,34 +107,18 @@ export default function GalleryTab({ gallery, fetchData, isLoadingData }: { gall
       if (res.ok) {
         setUploadTitle("");
         setUploadEventType("");
-        if (fileInputRef.current) fileInputRef.current.value = "";
         fetchData(); // Recarga las fotos
-        toast.success(files.length === 1 ? "Imagen subida con éxito." : `${files.length} imágenes subidas con éxito.`);
+        toast.success(sameEvent ? `Evento subido con ${files.length} fotos.` : files.length === 1 ? "Imagen subida con éxito." : `${files.length} imágenes subidas con éxito.`);
+        // Si fue un solo evento, se abre para escribirle la descripción y elegir la portada.
+        const created: GalleryImage[] = await res.json();
+        if (created.length === 1) setEditing(created[0]);
       } else {
-        if (fileInputRef.current) fileInputRef.current.value = "";
         toast.error(`No se pudieron subir las imágenes: ${await readApiError(res)}`);
       }
     } catch {
       toast.error("Error de conexión al subir las imágenes. Revisá tu internet e intentá de nuevo.");
     } finally {
       setIsUploading(false);
-    }
-  };
-
-  const handleSaveEdit = async (id: number, title: string, eventType: string) => {
-    setIsSavingEdit(true);
-    try {
-      const res = await apiFetch(`/gallery/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, ...(eventType ? { eventType } : {}) }),
-      });
-      if (res.ok) { fetchData(); setEditingId(null); toast.success("Foto actualizada."); }
-      else toast.error(`No se pudo guardar: ${await readApiError(res)}`);
-    } catch {
-      toast.error("Error de conexión. Revisá tu internet e intentá de nuevo.");
-    } finally {
-      setIsSavingEdit(false);
     }
   };
 
@@ -143,13 +134,13 @@ export default function GalleryTab({ gallery, fetchData, isLoadingData }: { gall
     }
   };
 
-  const handleDelete = async (id: number) => {
-    if (!confirm("¿Estás seguro de que quieres borrar esta foto definitivamente?")) return;
+  const handleDelete = async (img: GalleryImage) => {
+    if (!confirmDeleteEvent(img)) return;
     try {
-      const res = await apiFetch(`/gallery/${id}`, {
+      const res = await apiFetch(`/gallery/${img.id}`, {
         method: "DELETE",
       });
-      if (res.ok) { fetchData(); toast.success("Foto eliminada."); }
+      if (res.ok) { fetchData(); toast.success("Evento eliminado."); }
       else toast.error(`No se pudo borrar la foto: ${await readApiError(res)}`);
     } catch {
       toast.error("Error de conexión. Revisá tu internet e intentá de nuevo.");
@@ -164,7 +155,7 @@ export default function GalleryTab({ gallery, fetchData, isLoadingData }: { gall
           <h2 className="text-2xl font-bold text-slate-900 flex items-center">
             <Camera className="w-6 h-6 mr-3 text-[#004080]" /> Galería Pública
           </h2>
-          <p className="text-slate-500 mt-1">Selecciona varias fotos a la vez para subir eventos completos más rápido. El título y el tipo de evento se aplican a todas las fotos que subas juntas.</p>
+          <p className="text-slate-500 mt-1">Podés subir varias fotos juntas: si son del mismo evento, en la galería se ve una sola y las demás aparecen al abrirla. Con el lápiz escribís la descripción, agregás fotos y elegís la portada (en el celular, tocando la foto).</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3 w-full md:w-auto bg-slate-50 p-2 rounded-2xl border border-slate-100">
@@ -178,11 +169,11 @@ export default function GalleryTab({ gallery, fetchData, isLoadingData }: { gall
           />
           <select
             aria-label="Tipo de evento de las fotos"
-            className="px-4 py-2 rounded-xl border-none bg-white shadow-sm text-sm focus:ring-2 focus:ring-[#004080] outline-none w-full md:w-40 cursor-pointer text-slate-900"
+            className="px-4 py-2 rounded-xl border-none bg-white shadow-sm text-sm focus:ring-2 focus:ring-[#004080] outline-none w-full md:w-48 cursor-pointer text-slate-900"
             value={uploadEventType}
             onChange={(e) => setUploadEventType(e.target.value)}
           >
-            <option value="">Sin clasificar</option>
+            <option value="">{ANY_EVENT_TYPE}</option>
             {GALLERY_EVENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
           </select>
           <input
@@ -191,7 +182,7 @@ export default function GalleryTab({ gallery, fetchData, isLoadingData }: { gall
             multiple // 👈 MAGIA: Permite seleccionar múltiples archivos
             className="hidden" 
             ref={fileInputRef}
-            onChange={handleFileUpload}
+            onChange={handleFilesChosen}
           />
           <button 
             onClick={() => fileInputRef.current?.click()}
@@ -214,29 +205,15 @@ export default function GalleryTab({ gallery, fetchData, isLoadingData }: { gall
         </div>
       ) : (
         <>
-        {unclassified.length > 0 && (
-          <div role="status" className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl px-4 py-3">
-            <p className="text-sm">
-              <strong>{unclassified.length} foto{unclassified.length === 1 ? "" : "s"} sin clasificar.</strong> Las fotos sin tipo de evento no entran en las páginas de Bodas, Cumpleaños, etc., que ayudan a aparecer en Google. Marcá varias y asignales el tipo de una vez.
-            </p>
-            <button
-              onClick={() => { setFilter(UNCLASSIFIED); setSelectMode(true); setSelected(new Set()); }}
-              className="shrink-0 px-4 py-2 bg-amber-500 text-white text-sm font-bold rounded-xl hover:bg-amber-600 cursor-pointer"
-            >
-              Clasificarlas ahora
-            </button>
-          </div>
-        )}
-
         <div className="flex flex-wrap items-center gap-2 mb-5">
-          {[ALL, ...(unclassified.length > 0 ? [UNCLASSIFIED] : []), ...GALLERY_EVENT_TYPES.filter((t) => countOf(t) > 0)].map((f) => (
+          {filters.map((f) => (
             <button
               key={f}
               onClick={() => setFilter(f)}
               aria-pressed={effectiveFilter === f}
               className={`h-9 px-4 rounded-full text-[13px] font-bold border transition-colors cursor-pointer ${effectiveFilter === f ? "bg-[#004080] text-white border-transparent" : "bg-white text-slate-600 border-slate-200 hover:border-[#004080] hover:text-[#004080]"}`}
             >
-              {f} <span className="opacity-70">{countOf(f)}</span>
+              {f} <span className="opacity-70">{ofType(f).length}</span>
             </button>
           ))}
           <button
@@ -260,6 +237,7 @@ export default function GalleryTab({ gallery, fetchData, isLoadingData }: { gall
                 onChange={(e) => setBulkType(e.target.value)}
                 className="px-3 py-1.5 rounded-lg text-sm text-slate-900 outline-none cursor-pointer"
               >
+                <option value="">{ANY_EVENT_TYPE}</option>
                 {GALLERY_EVENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
               </select>
               <button
@@ -282,57 +260,70 @@ export default function GalleryTab({ gallery, fetchData, isLoadingData }: { gall
               selectMode={selectMode}
               isSelected={selected.has(img.id)}
               onToggleSelected={() => toggleSelected(img.id)}
-              isEditing={editingId === img.id}
-              isSaving={isSavingEdit}
-              onEdit={() => setEditingId(img.id)}
-              onCancelEdit={() => setEditingId(null)}
-              onSaveEdit={(title, eventType) => handleSaveEdit(img.id, title, eventType)}
+              onEdit={() => setEditing(img)}
               onToggleVisibility={() => handleToggleVisibility(img.id)}
-              onDelete={() => handleDelete(img.id)}
+              onDelete={() => handleDelete(img)}
             />
           ))}
         </div>
         </>
       )}
+
+      {pendingFiles && <SameEventModal count={pendingFiles.length} onAnswer={(sameEvent) => upload(pendingFiles, sameEvent)} onCancel={() => setPendingFiles(null)} />}
+      {editing && <GalleryEventModal event={editing} onClose={() => setEditing(null)} onChanged={fetchData} />}
     </div>
   );
 }
 
-// Una tarjeta de foto. Normalmente muestra el título/tipo con los botones
-// de siempre (ocultar/borrar); en modo edición los reemplaza por un
-// mini-formulario (título + tipo) con Guardar/Cancelar.
-function GalleryCard({ img, selectMode, isSelected, onToggleSelected, isEditing, isSaving, onEdit, onCancelEdit, onSaveEdit, onToggleVisibility, onDelete }: {
+// Al subir varias fotos juntas: ¿un solo evento o uno por foto?
+function SameEventModal({ count, onAnswer, onCancel }: { count: number; onAnswer: (sameEvent: boolean) => void; onCancel: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onCancel(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onCancel]);
+
+  const option = (sameEvent: boolean, label: string, detail: string) => (
+    <button type="button" onClick={() => onAnswer(sameEvent)} className="w-full text-left px-4 py-3 rounded-2xl border-2 border-slate-200 hover:border-[#004080] hover:bg-blue-50 transition-colors cursor-pointer">
+      <span className="block font-bold text-[#004080]">{label}</span>
+      <span className="block text-sm text-slate-500 mt-0.5">{detail}</span>
+    </button>
+  );
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+      <div role="dialog" aria-modal="true" aria-labelledby="same-event-title" className="bg-white rounded-3xl shadow-2xl w-full max-w-md p-6">
+        <h3 id="same-event-title" className="text-lg font-bold text-slate-900 mb-4">¿Las {count} fotos son del mismo evento?</h3>
+        <div className="space-y-3">
+          {option(true, "Sí, son de un solo evento", `En la galería se ve una sola y ${count === 2 ? "la otra aparece" : `las otras ${count - 1} aparecen`} al abrirla.`)}
+          {option(false, "No, cada una es un evento distinto", `Se suman ${count} fotos a la galería, una por evento.`)}
+        </div>
+        <button type="button" onClick={onCancel} className="mt-4 w-full py-2.5 text-slate-600 font-medium hover:bg-slate-100 rounded-xl cursor-pointer">Cancelar, no subir nada</button>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+// La tarjeta de un evento: su portada, con los botones al pasar el mouse.
+function GalleryCard({ img, selectMode, isSelected, onToggleSelected, onEdit, onToggleVisibility, onDelete }: {
   img: GalleryImage;
   selectMode: boolean;
   isSelected: boolean;
   onToggleSelected: () => void;
-  isEditing: boolean;
-  isSaving: boolean;
   onEdit: () => void;
-  onCancelEdit: () => void;
-  onSaveEdit: (title: string, eventType: string) => void;
   onToggleVisibility: () => void;
   onDelete: () => void;
 }) {
-  const [draftTitle, setDraftTitle] = useState(img.title ?? "");
-  const [draftEventType, setDraftEventType] = useState(img.eventType ?? "");
-
-  const startEdit = () => {
-    setDraftTitle(img.title ?? "");
-    setDraftEventType(img.eventType ?? "");
-    onEdit();
-  };
+  const total = eventPhotoUrls(img).length;
 
   return (
     <div className={`group relative rounded-2xl overflow-hidden border ${img.isVisible ? 'border-slate-200 shadow-sm' : 'border-slate-300 opacity-60 grayscale-50'} h-48 bg-slate-100`}>
       <img src={img.imageUrl} alt={img.title || "Evento"} className="w-full h-full object-cover" />
 
-      {/* Insignia del tipo de evento: siempre visible (no solo al pasar el
-          mouse), para que el dueño vea de un vistazo qué fotos todavía están
-          "sin clasificar" y hay que etiquetar. */}
-      <span className={`absolute top-2 left-2 text-[10px] font-bold px-2 py-1 rounded-full ${img.eventType ? 'bg-[#004080] text-white' : 'bg-amber-500 text-white'}`}>
-        {img.eventType || 'Sin clasificar'}
-      </span>
+      {/* Insignia del tipo de evento: siempre visible, no solo al pasar el mouse. */}
+      <span className="absolute top-2 left-2 text-[10px] font-bold px-2 py-1 rounded-full bg-[#004080] text-white">{typeOf(img)}</span>
+      {total > 1 && <span className="absolute bottom-2 left-2 text-[10px] font-bold px-2 py-1 rounded-full bg-slate-900/80 text-white">{total} fotos</span>}
 
       {selectMode ? (
         <button
@@ -346,61 +337,33 @@ function GalleryCard({ img, selectMode, isSelected, onToggleSelected, isEditing,
             <Check className="w-4 h-4" />
           </span>
         </button>
-      ) : isEditing ? (
-        <div className="absolute inset-0 bg-slate-900/90 flex flex-col justify-center gap-2 p-3">
-          <input
-            type="text"
-            placeholder="Título"
-            aria-label="Título de la foto"
-            autoFocus
-            className="w-full px-2.5 py-1.5 rounded-lg border-none text-xs outline-none focus:ring-2 focus:ring-[#3b9dff] text-slate-900"
-            value={draftTitle}
-            onChange={(e) => setDraftTitle(e.target.value)}
-          />
-          <select
-            aria-label="Tipo de evento de la foto"
-            className="w-full px-2.5 py-1.5 rounded-lg border-none text-xs outline-none focus:ring-2 focus:ring-[#3b9dff] cursor-pointer text-slate-900"
-            value={draftEventType}
-            onChange={(e) => setDraftEventType(e.target.value)}
-          >
-            <option value="">Sin clasificar</option>
-            {GALLERY_EVENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-          </select>
-          <div className="flex gap-2 mt-1">
-            <button
-              onClick={() => onSaveEdit(draftTitle, draftEventType)}
-              disabled={isSaving}
-              className="flex-1 py-1.5 bg-emerald-500 text-white text-xs font-bold rounded-lg flex items-center justify-center cursor-pointer hover:bg-emerald-600 disabled:opacity-50"
-            >
-              {isSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <><Check className="w-3 h-3 mr-1" /> Guardar</>}
-            </button>
-            <button onClick={onCancelEdit} disabled={isSaving} className="flex-1 py-1.5 bg-slate-200 text-slate-700 text-xs font-bold rounded-lg flex items-center justify-center cursor-pointer hover:bg-slate-300 disabled:opacity-50">
-              <X className="w-3 h-3 mr-1" /> Cancelar
-            </button>
-          </div>
-        </div>
       ) : (
-        <div className="absolute inset-0 bg-slate-900/60 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col justify-between p-3">
-          <div className="flex justify-between items-start">
-            <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${img.isVisible ? 'bg-emerald-500 text-white' : 'bg-slate-500 text-white'}`}>
-              {img.isVisible ? 'VISIBLE' : 'OCULTO'}
-            </span>
-            <div className="flex gap-1.5">
-              <button onClick={startEdit} className="p-1.5 bg-white text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer" title="Editar título y tipo" aria-label={`Editar ${img.title || "esta foto"}`}>
-                <Pencil className="w-4 h-4" />
-              </button>
-              <button onClick={onDelete} className="p-1.5 bg-red-500 text-white rounded-lg hover:bg-red-600 cursor-pointer" title="Borrar definitivamente" aria-label={`Borrar definitivamente ${img.title || "esta foto"}`}>
-                <Trash2 className="w-4 h-4" />
+        <>
+          <button type="button" onClick={onEdit} aria-label={`Abrir ${img.title || "este evento"}`} className="absolute inset-0 cursor-pointer" />
+          {/* Sin mouse estos botones no llegan a verse pero igual responderían al toque: en el celular no
+              van, y todo se hace tocando la foto. */}
+          <div className="absolute inset-0 bg-slate-900/60 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex flex-col justify-between p-3 pointer-events-none [&_button]:pointer-events-auto [@media(hover:none)]:hidden">
+            <div className="flex justify-between items-start">
+              <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${img.isVisible ? 'bg-emerald-500 text-white' : 'bg-slate-500 text-white'}`}>
+                {img.isVisible ? 'VISIBLE' : 'OCULTO'}
+              </span>
+              <div className="flex gap-1.5">
+                <button onClick={onEdit} className="p-1.5 bg-white text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer" title="Editar textos y fotos" aria-label={`Editar ${img.title || "esta foto"}`}>
+                  <Pencil className="w-4 h-4" />
+                </button>
+                <button onClick={onDelete} className="p-1.5 bg-red-500 text-white rounded-lg hover:bg-red-600 cursor-pointer" title="Borrar definitivamente" aria-label={`Borrar definitivamente ${img.title || "esta foto"}`}>
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div>
+              <p className="text-white text-xs font-bold truncate mb-2">{img.title || "Sin título"}</p>
+              <button onClick={onToggleVisibility} className="w-full py-1.5 bg-white text-slate-900 text-xs font-bold rounded-lg flex items-center justify-center cursor-pointer hover:bg-slate-100">
+                {img.isVisible ? <><EyeOff className="w-3 h-3 mr-1" /> Ocultar</> : <><Eye className="w-3 h-3 mr-1" /> Mostrar</>}
               </button>
             </div>
           </div>
-          <div>
-            <p className="text-white text-xs font-bold truncate mb-2">{img.title || "Sin título"}</p>
-            <button onClick={onToggleVisibility} className="w-full py-1.5 bg-white text-slate-900 text-xs font-bold rounded-lg flex items-center justify-center cursor-pointer hover:bg-slate-100">
-              {img.isVisible ? <><EyeOff className="w-3 h-3 mr-1" /> Ocultar</> : <><Eye className="w-3 h-3 mr-1" /> Mostrar</>}
-            </button>
-          </div>
-        </div>
+        </>
       )}
     </div>
   );

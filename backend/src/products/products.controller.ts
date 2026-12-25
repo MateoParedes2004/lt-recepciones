@@ -21,7 +21,7 @@ export class ProductsController {
   @Post()
   @UseInterceptors(FileInterceptor('image', multerImageOptions))
   async createProduct(@Body() body: CreateProductDto, @UploadedFile() file: Express.Multer.File) {
-    let imageUrl = null;
+    let imageUrl: string | null = null;
 
     // 👇 3. Si hay un archivo, lo subimos a la nube
     if (file) {

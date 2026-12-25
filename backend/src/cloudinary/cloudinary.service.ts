@@ -1,5 +1,5 @@
 import { Injectable, BadRequestException, Logger } from '@nestjs/common';
-import { v2 as cloudinary } from 'cloudinary';
+import { v2 as cloudinary, UploadApiResponse } from 'cloudinary';
 import toStream = require('buffer-to-stream');
 import { isRealImage } from '../common/verify-image';
 
@@ -11,7 +11,7 @@ const OWN_FOLDERS = ['lt-recepciones/', 'lt_recepciones/gallery/'];
 export class CloudinaryService {
   private readonly logger = new Logger(CloudinaryService.name);
 
-  async uploadImage(file: Express.Multer.File): Promise<any> {
+  async uploadImage(file: Express.Multer.File, folder = 'lt-recepciones'): Promise<UploadApiResponse> {
     // El filtro de multer solo mira el Content-Type declarado (spoofable);
     // acá ya tenemos el buffer completo, así que confirmamos el contenido
     // real antes de mandarlo a Cloudinary.
@@ -21,10 +21,12 @@ export class CloudinaryService {
 
     return new Promise((resolve, reject) => {
       const upload = cloudinary.uploader.upload_stream(
-        { folder: 'lt-recepciones' }, // Crea una carpeta en tu nube
+        { folder }, // Crea una carpeta en tu nube
         (error, result) => {
-          if (error) return reject(error);
-          resolve(result);
+          if (result) return resolve(result);
+          // El error de Cloudinary no es un Error de verdad: tal cual, en el
+          // registro quedaba "[object Object]" en vez del motivo.
+          reject(new Error(`Cloudinary no guardó la imagen: ${error?.message ?? 'sin respuesta'}`));
         },
       );
       toStream(file.buffer).pipe(upload);

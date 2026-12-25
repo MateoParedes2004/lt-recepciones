@@ -99,7 +99,7 @@ export default async function GaleriaTipoPage({ params }: { params: Params }) {
         </header>
 
         {images.length > 0 ? (
-          <EventGalleryGrid images={images} eventType={eventType} />
+          <EventGalleryGrid images={images} />
         ) : (
           <div className="text-center py-16 bg-white dark:bg-slate-900 rounded-3xl border border-slate-100 dark:border-slate-800 shadow-sm">
             <h2 className="text-xl font-serif font-bold text-slate-900 dark:text-slate-100">Todavía no subimos fotos de este tipo</h2>

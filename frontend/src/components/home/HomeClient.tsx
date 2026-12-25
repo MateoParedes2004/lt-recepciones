@@ -3,8 +3,9 @@
 import { useState, useEffect, type MouseEvent } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import dynamic from "next/dynamic";
 import ScrollToHash from "../ScrollToHash";
+import PhotoCountBadge from "../gallery/PhotoCountBadge";
+import { useEventLightbox } from "../gallery/useEventLightbox";
 import { motion } from "framer-motion";
 import { ArrowRight, Star, Truck, ShieldCheck } from "lucide-react";
 // Íconos de categoría: Phosphor en peso "light" (trazo fino, más elegante)
@@ -12,10 +13,8 @@ import { BowlFoodIcon, TableIcon, ForkKnifeIcon, WineIcon, ChairIcon, CampfireIc
 import type { Icon } from "@phosphor-icons/react";
 import type { Category, GalleryImage } from "../../types";
 import type { FaqItem } from "../../lib/faq";
+import { eventTitle, photoAlt } from "../../lib/gallery";
 import { categoryPath } from "../../lib/site";
-// 👇 VISOR DE IMÁGENES: se difiere porque solo hace falta si el usuario abre una foto
-import "yet-another-react-lightbox/styles.css";
-const Lightbox = dynamic(() => import("yet-another-react-lightbox"), { ssr: false });
 
 // Ícono de cada categoría (las tarjetas no llevan fotos, solo el ícono)
 const CATEGORIA_ICONOS: Record<string, Icon> = {
@@ -112,8 +111,7 @@ export default function HomeClient({ categories, galeriaImages, cityNames, faq }
   // mucho antes de que el carrusel llegue a ellas: el fundido se ve igual.
   const [allImagesMounted, setAllImagesMounted] = useState(false);
   // 👇 ESTADOS PARA EL LIGHTBOX
-  const [lightboxIndex, setLightboxIndex] = useState(-1);
-  const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+  const { openEvent, lightbox } = useEventLightbox(galeriaImages);
 
   // Cambiar foto del Hero
   useEffect(() => {
@@ -261,7 +259,7 @@ export default function HomeClient({ categories, galeriaImages, cityNames, faq }
             >
               <div>
                 <h2 className="text-3xl md:text-5xl font-serif font-bold text-white mb-4 tracking-tight">Inspiración para tu Evento</h2>
-                <p className="text-slate-400 text-base sm:text-lg max-w-2xl">Un vistazo a los montajes reales donde nuestro mobiliario fue protagonista de momentos únicos.</p>
+                <p className="text-slate-400 text-base sm:text-lg max-w-2xl">Montajes reales con nuestro mobiliario para cumpleaños, 15 años, casamientos, eventos empresariales y todo tipo de celebraciones.</p>
               </div>
 
               <div className="md:hidden flex items-center text-blue-400 text-sm font-medium animate-pulse mt-2 bg-blue-900/20 px-4 py-2 rounded-full border border-blue-500/20">
@@ -285,10 +283,7 @@ export default function HomeClient({ categories, galeriaImages, cityNames, faq }
                   whileInView={{ opacity: 1, scale: 1 }}
                   transition={{ duration: 0.5, delay: index * 0.1 }}
                   viewport={{ once: true }}
-                  onClick={() => {
-                    setLightboxIndex(index);
-                    setIsLightboxOpen(true);
-                  }}
+                  onClick={() => openEvent(index)}
                   className={`snap-center shrink-0 w-[85vw] sm:w-[60vw] md:w-auto group relative rounded-3xl overflow-hidden bg-slate-800 h-87.5 cursor-pointer ${
                     index === 0 ? "md:col-span-2 md:row-span-2 md:h-156" : "md:h-75"
                   }`}
@@ -296,30 +291,24 @@ export default function HomeClient({ categories, galeriaImages, cityNames, faq }
                   <div className="absolute inset-0 bg-blue-900/20 group-hover:bg-transparent transition-colors duration-500 z-10 pointer-events-none"></div>
                   <Image
                     src={img.imageUrl}
-                    alt={img.title || "Evento LT Recepciones"}
+                    alt={photoAlt(img)}
                     fill
                     className="object-cover group-hover:scale-110 transition-transform duration-700 ease-in-out"
                     sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
                   />
-                  {img.title && (
-                    <div className="absolute bottom-0 left-0 right-0 p-6 bg-linear-to-t from-slate-900/90 to-transparent translate-y-4 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-300 z-20 pointer-events-none">
-                      <p className="text-white font-serif font-bold text-lg">{img.title}</p>
+                  <PhotoCountBadge event={img} />
+                  {/* En la computadora aparece al pasar el mouse; en el celular, donde no hay mouse, está siempre. */}
+                  {(eventTitle(img) || img.description) && (
+                    <div className="absolute bottom-0 left-0 right-0 p-6 pt-16 bg-linear-to-t from-slate-950/90 via-slate-950/60 to-transparent md:translate-y-4 md:opacity-0 md:group-hover:translate-y-0 md:group-hover:opacity-100 transition-all duration-300 z-20 pointer-events-none">
+                      <p className="text-white font-serif font-bold text-lg leading-snug">{eventTitle(img)}</p>
+                      {img.description && <p className="text-slate-200 text-sm mt-1.5 line-clamp-2 md:line-clamp-3">{img.description}</p>}
                     </div>
                   )}
                 </motion.div>
               ))}
             </div>
 
-            {/* 👇 COMPONENTE LIGHTBOX CORREGIDO */}
-            <Lightbox
-              open={isLightboxOpen}
-              close={() => setIsLightboxOpen(false)}
-              index={lightboxIndex}
-              // 🔥 ESTA ES LA LÍNEA QUE ARREGLA EL PROBLEMA:
-              on={{ view: ({ index: currentIndex }) => setLightboxIndex(currentIndex) }}
-              slides={galeriaImages.map(img => ({ src: img.imageUrl, alt: img.title ?? undefined }))}
-              styles={{ container: { backgroundColor: "rgba(0, 0, 0, 0.9)" } }}
-            />
+            {lightbox}
 
           </div>
         </section>

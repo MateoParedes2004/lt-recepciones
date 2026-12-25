@@ -5,9 +5,11 @@ import { baseOpenGraph } from "../../lib/site";
 
 export const revalidate = 60;
 
-const TITLE = "Galería de Eventos Reales en Asunción";
+// Nombra los eventos que la gente busca: casi ninguna foto tiene un tipo propio
+// (ver ANY_EVENT_TYPE en lib/gallery.ts), así que esta página responde por todos.
+const TITLE = "Fotos de Eventos en Asunción: Cumpleaños, 15 Años, Bodas y Empresas";
 const DESCRIPTION =
-  "Fotos reales de bodas, cumpleaños de 15 y otros eventos montados con el mobiliario de LT Recepciones en Asunción y Gran Asunción. Filtrá por tipo de evento para inspirarte.";
+  "Fotos reales de eventos que equipamos en Asunción: copas, platos, mantelería y sillas para cumpleaños, 15 años, casamientos y eventos empresariales.";
 
 export const metadata: Metadata = {
   title: TITLE,

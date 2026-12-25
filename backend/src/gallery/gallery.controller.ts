@@ -30,10 +30,10 @@ export class GalleryController {
     @UploadedFiles() files: Array<Express.Multer.File>,
     @Body() body: CreateGalleryDto,
   ) {
-    return this.galleryService.create(files, body.title, body.eventType);
+    return this.galleryService.create(files, body);
   }
 
-  // Corrige título/tipo de evento de una foto ya subida. Va antes de
+  // Corrige título/descripción/tipo de un evento ya subido. Va antes de
   // ":id/toggle" en el archivo solo por orden de lectura; Nest no confunde
   // las dos porque tienen distinta cantidad de segmentos en la ruta.
   @UseGuards(JwtAuthGuard)
@@ -68,5 +68,35 @@ export class GalleryController {
   @Delete(':id')
   remove(@Param('id', ParseIntPipe) id: number) {
     return this.galleryService.remove(id);
+  }
+
+  // Las demás fotos de un evento: solo se ven al abrirlo, no en la grilla.
+  @UseGuards(JwtAuthGuard)
+  @Post(':id/photos')
+  @UseInterceptors(FilesInterceptor('images', 20, multerImageOptions))
+  addPhotos(
+    @Param('id', ParseIntPipe) id: number,
+    @UploadedFiles() files: Array<Express.Multer.File>,
+  ) {
+    return this.galleryService.addPhotos(id, files);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete(':id/photos/:photoId')
+  removePhoto(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('photoId', ParseIntPipe) photoId: number,
+  ) {
+    return this.galleryService.removePhoto(id, photoId);
+  }
+
+  // La foto elegida pasa a ser la portada del evento.
+  @UseGuards(JwtAuthGuard)
+  @Patch(':id/photos/:photoId/cover')
+  setCover(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('photoId', ParseIntPipe) photoId: number,
+  ) {
+    return this.galleryService.setCover(id, photoId);
   }
 }

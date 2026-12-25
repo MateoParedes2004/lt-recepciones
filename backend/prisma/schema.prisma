@@ -258,21 +258,39 @@ model SiteMetric {
 // SISTEMA DE GALERÍA DE EVENTOS
 // ==========================================
 
+// Un evento de la galería: su foto de portada (la que se ve en la página) y sus datos.
 model GalleryImage {
   id          Int      @id @default(autoincrement())
   imageUrl    String   // URL de la imagen en Cloudinary
   title       String?  // Título o descripción corta (Ej: "Boda en Asunción")
+  // Qué se ve en la foto (colores de copas, platos, mantelería, sillas...). Va
+  // como texto en la página, que es donde lo leen los buscadores.
+  description String?
   // Tipo de evento (ver gallery/event-types.ts para la lista válida), para
   // poder mostrar/filtrar la galería pública por "Bodas", "Cumpleaños de 15",
-  // etc. Nullable a propósito: las fotos ya subidas antes de este campo
-  // quedan "sin clasificar" en vez de romper, y el panel las muestra aparte
-  // para que se puedan etiquetar a mano.
+  // etc. Nullable a propósito: null = sirve para todo tipo de eventos, que es
+  // lo normal (la misma mesa va para un cumpleaños, un 15 o una empresa).
   eventType   String?
   isVisible   Boolean  @default(true) // Permite ocultar fotos sin borrarlas
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
+  photos      GalleryPhoto[]
+
   @@index([eventType])
+}
+
+// Las DEMÁS fotos de un evento de la galería: solo aparecen al abrir ese evento.
+// Van en una tabla aparte (y no como otra fila de GalleryImage) para que nunca
+// se sumen a la grilla: cualquier listado de la galería lee solo las portadas.
+model GalleryPhoto {
+  id             Int          @id @default(autoincrement())
+  galleryImageId Int
+  galleryImage   GalleryImage @relation(fields: [galleryImageId], references: [id], onDelete: Cascade)
+  imageUrl       String
+  createdAt      DateTime     @default(now())
+
+  @@index([galleryImageId])
 }
 
 model City {

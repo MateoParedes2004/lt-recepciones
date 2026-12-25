@@ -2,7 +2,7 @@ import { MetadataRoute } from 'next'
 import { getCategories, getGallery } from '../lib/catalog'
 import { absoluteUrl, categoryPath, productPath } from '../lib/site'
 import { getImageUrl } from '../lib/api'
-import { GALLERY_EVENT_TYPES, galleryTypePath } from '../lib/gallery'
+import { GALLERY_EVENT_TYPES, eventPhotoUrls, galleryTypePath } from '../lib/gallery'
 
 // Se regenera como mucho una vez por hora con lo que haya en el catálogo.
 export const revalidate = 3600
@@ -27,7 +27,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       url: absoluteUrl('/galeria'),
       changeFrequency: 'weekly',
       priority: 0.6,
-      ...(gallery.length ? { images: gallery.map((img) => img.imageUrl) } : {}),
+      // Todas las fotos de cada evento: las que no son portada solo se ven al
+      // abrirlo, y sin esto Google no se enteraría de que existen.
+      ...(gallery.length ? { images: gallery.flatMap(eventPhotoUrls) } : {}),
     },
   ]
 
@@ -41,7 +43,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       url: absoluteUrl(galleryTypePath(t)),
       changeFrequency: 'weekly' as const,
       priority: 0.6,
-      images: photos.map((img) => img.imageUrl),
+      images: photos.flatMap(eventPhotoUrls),
     }
   })
 

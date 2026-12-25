@@ -11,9 +11,16 @@ export class CreateGalleryDto {
   title?: string;
 
   // Se aplica a todas las fotos del lote subido junto (el panel sube varias
-  // fotos de un mismo evento a la vez). Opcional: una foto sin tipo queda
-  // "sin clasificar" y se puede etiquetar después desde el panel.
+  // fotos de un mismo evento a la vez). Opcional: una foto sin tipo sirve para
+  // todo tipo de eventos.
   @IsOptional()
   @IsIn(GALLERY_EVENT_TYPES)
   eventType?: string;
+
+  // "true": las fotos del lote son de UN evento (la primera es la portada y las
+  // demás se ven al abrirlo). Si no viene, cada foto es un evento aparte. Es
+  // texto porque un formulario con archivos manda todo como texto.
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  sameEvent?: 'true' | 'false';
 }

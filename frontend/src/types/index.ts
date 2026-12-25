@@ -272,14 +272,25 @@ export interface Invoice {
   items: InvoiceItem[];
 }
 
+/** Una de las demás fotos de un evento de la galería: solo se ve al abrirlo. */
+export interface GalleryPhoto {
+  id: number;
+  imageUrl: string;
+}
+
+/** Un evento de la galería. `imageUrl` es su portada, la única que se ve en la grilla. */
 export interface GalleryImage {
   id: number;
   imageUrl: string;
   title?: string | null;
-  // Ver lib/gallery.ts para la lista válida. null = sin clasificar (fotos
-  // subidas antes de que existiera este campo).
+  /** Qué se ve en la foto: colores de copas, platos, mantelería, sillas... */
+  description?: string | null;
+  // Ver lib/gallery.ts para la lista válida. null = sirve para todo tipo de
+  // eventos, que es lo normal.
   eventType?: string | null;
   isVisible: boolean;
+  /** Las demás fotos del evento. No viene si el servidor todavía es la versión anterior. */
+  photos?: GalleryPhoto[];
 }
 
 export interface CartItem {

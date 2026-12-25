@@ -46,6 +46,7 @@ const TABLES = [
   'SiteVisit',
   'SiteMetric',
   'GalleryImage',
+  'GalleryPhoto',
   'ShippingSettings',
   'CheckoutIntent',
   'CheckoutIntentItem',
