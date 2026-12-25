@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
-import Lightbox, { type SlideImage } from "yet-another-react-lightbox";
+import { Eye, EyeOff } from "lucide-react";
+import Lightbox, { useLightboxState, type CaptionsRef, type SlideImage } from "yet-another-react-lightbox";
 import Captions from "yet-another-react-lightbox/plugins/captions";
 import Counter from "yet-another-react-lightbox/plugins/counter";
 import Thumbnails from "yet-another-react-lightbox/plugins/thumbnails";
@@ -25,8 +26,6 @@ const LABELS = {
   Next: "Siguiente",
   Close: "Cerrar",
   Caption: "Descripción",
-  "Show captions": "Mostrar el texto",
-  "Hide captions": "Ocultar el texto",
   Thumbnails: "Miniaturas",
 };
 
@@ -64,9 +63,28 @@ export default function EventLightbox({ events, view, setView }: {
       carousel={event ? { finite: true, preload: 3 } : undefined}
       captions={{ showToggle: true, descriptionMaxLines: 20 }}
       thumbnails={{ width: 84, height: 56, padding: 0, gap: 8, border: 2, borderRadius: 8 }}
+      render={{ buttonCaptions: (captions) => <TextToggle {...captions} /> }}
       labels={LABELS}
       styles={{ root: { "--yarl__color_backdrop": "rgba(0, 0, 0, .9)" } }}
     />
+  );
+}
+
+/**
+ * Saca el texto de la foto o lo vuelve a mostrar. Mismo diseño que "Desliza para ver más" del
+ * Inicio, con ese fondo en opaco: acá puede quedar encima de una foto.
+ */
+function TextToggle({ visible, show, hide }: CaptionsRef) {
+  const { currentSlide } = useLightboxState();
+  // Una foto sin texto no tiene nada para sacar.
+  if (!currentSlide?.description) return null;
+
+  const Icon = visible ? EyeOff : Eye;
+  return (
+    <button type="button" onClick={visible ? hide : show} className="self-center mr-1 flex items-center text-blue-400 text-sm font-medium animate-pulse bg-[#121d3e] px-4 py-2 rounded-full border border-blue-500/20 cursor-pointer">
+      <span>{visible ? "Click para sacar texto" : "Click para ver texto"}</span>
+      <Icon className="w-4 h-4 ml-2" />
+    </button>
   );
 }
 
@@ -84,7 +102,7 @@ function Caption({ event, description, onSeeAll }: CaptionProps) {
   const title = eventTitle(event);
 
   return (
-    <div className="max-w-3xl mx-auto text-sm md:text-base leading-normal md:text-center">
+    <div className="max-w-3xl mx-auto text-sm md:text-base leading-normal hyphens-none md:text-center">
       {title && <h2 className="font-bold text-[15px] md:text-lg leading-snug">{title}</h2>}
       {description && <p className={`mt-1 text-slate-200 ${expanded ? "" : "line-clamp-2 md:line-clamp-none"}`}>{description}</p>}
       {/* Unos 100 caracteres entran en los dos renglones: ahí no hay más para ver. */}
