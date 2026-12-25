@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Plus, Edit, Trash2, Search, X, Image as ImageIcon, Filter, ChevronDown, Archive, RotateCcw, TriangleAlert } from "lucide-react";
 import { apiFetch, getImageUrl, readApiError } from "../../lib/api";
+import { onWholeNumber } from "../../lib/whole-number";
 import { useToast } from "./ToastProvider";
 import type { Product, Category } from "../../types";
 
@@ -297,10 +298,10 @@ export default function ProductsTab({ products, categories, fetchData, isLoading
               <form id="productForm" onSubmit={handleSaveProduct} className="space-y-4">
                 <div><label className="block text-sm font-medium text-slate-700 mb-1">Nombre</label><input type="text" required value={formData.name} onChange={(e) => setFormData({...formData, name: e.target.value})} className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#004080] outline-none text-slate-900" /></div>
                 <div className="grid grid-cols-2 gap-4">
-                  <div><label className="block text-sm font-medium text-slate-700 mb-1">Precio</label><div className="relative"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500">Gs.</span><input type="number" inputMode="numeric" required value={formData.price} onChange={(e) => setFormData({...formData, price: e.target.value})} className="w-full pl-10 pr-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#004080] outline-none text-slate-900" /></div></div>
+                  <div><label className="block text-sm font-medium text-slate-700 mb-1">Precio</label><div className="relative"><span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500">Gs.</span><input type="number" inputMode="numeric" required value={formData.price} onChange={onWholeNumber((v) => setFormData({...formData, price: v}))} className="w-full pl-10 pr-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#004080] outline-none text-slate-900" /></div></div>
                   <div>
                     <label className="block text-sm font-medium text-slate-700 mb-1">Stock Total (inventario físico)</label>
-                    <input type="number" inputMode="numeric" required min={0} value={formData.totalStock} onChange={(e) => setFormData({...formData, totalStock: e.target.value})} className="w-full px-4 py-2 border border-slate-200 rounded-xl font-bold text-[#004080] outline-none" />
+                    <input type="number" inputMode="numeric" required min={0} value={formData.totalStock} onChange={onWholeNumber((v) => setFormData({...formData, totalStock: v}))} className="w-full px-4 py-2 border border-slate-200 rounded-xl font-bold text-[#004080] outline-none" />
                     {editingId && (() => {
                       const editingProduct = products.find((p) => p.id === editingId);
                       return editingProduct ? (

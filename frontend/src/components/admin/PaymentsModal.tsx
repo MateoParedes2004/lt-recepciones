@@ -6,6 +6,7 @@ import { Banknote, CircleCheck, Landmark, Trash2, Wallet, X } from "lucide-react
 import { apiFetch, readApiError } from "../../lib/api";
 import { formatGs, isoOfDay, paraguayTodayIdx } from "../../lib/admin-metrics";
 import { balanceOf, methodLabel, paidOf, paidPercent } from "../../lib/payments";
+import { onWholeNumber } from "../../lib/whole-number";
 import type { Payment, PaymentMethod, Rental } from "../../types";
 import { useToast } from "./ToastProvider";
 
@@ -195,7 +196,7 @@ export default function PaymentsModal({ rental: initial, canDelete, onClose, onC
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">Gs.</span>
                     <input
                       id="payment-amount" type="number" min="1" step="1" inputMode="numeric" placeholder="0" required
-                      value={amount} onChange={(e) => { if (!e.target.validity.badInput) setAmount(e.target.value); }}
+                      value={amount} onChange={onWholeNumber(setAmount)}
                       className={`w-full pl-10 pr-2 py-2 border rounded-xl text-slate-900 bg-white ${over ? "border-red-300" : ""}`}
                     />
                   </div>

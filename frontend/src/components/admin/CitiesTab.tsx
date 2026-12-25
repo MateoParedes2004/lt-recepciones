@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { Search, Edit2, Save, X, MapPin, CheckCircle2, XCircle, Trash2, Plus, ArrowRightLeft, Calculator, ChevronDown } from 'lucide-react';
 import { apiFetch, readApiError } from '../../lib/api';
 import { quoteShipping } from '../../lib/shipping';
+import { onWholeNumber } from '../../lib/whole-number';
 import type { City, ShippingSettings } from '../../types';
 import { useToast } from './ToastProvider';
 
@@ -229,7 +230,8 @@ export default function CitiesTab({ cities, shippingSettings, fetchData, isLoadi
                 <input
                     type="number" min="0" step="any" placeholder={placeholder}
                     value={formulaDraft?.[key] ?? ''}
-                    onChange={(e) => setFormulaDraft(d => d && { ...d, [key]: e.target.value })}
+                    // Los montos en Gs. son enteros; los km pueden tener decimales (2,5 km).
+                    onChange={prefix === 'Gs.' ? onWholeNumber(v => setFormulaDraft(d => d && { ...d, [key]: v })) : (e) => setFormulaDraft(d => d && { ...d, [key]: e.target.value })}
                     className="w-full py-2 bg-transparent outline-none text-slate-900"
                 />
             </div>
@@ -400,7 +402,7 @@ export default function CitiesTab({ cities, shippingSettings, fetchData, isLoadi
                         ) : (
                             <div className="flex items-center gap-2 bg-white border border-slate-200 rounded-lg px-3 focus-within:border-[#004080] focus-within:ring-1 focus-within:ring-[#004080] transition-all">
                                 <span className="text-sm font-medium text-slate-400">Gs.</span>
-                                <input type="number" placeholder="0" value={newCityPrice} onChange={(e) => setNewCityPrice(Number(e.target.value))} className="w-full py-2 bg-transparent outline-none text-slate-900" />
+                                <input type="number" placeholder="0" value={newCityPrice} onChange={onWholeNumber(v => setNewCityPrice(Number(v)))} className="w-full py-2 bg-transparent outline-none text-slate-900" />
                             </div>
                         )}
                     </div>
@@ -465,7 +467,7 @@ export default function CitiesTab({ cities, shippingSettings, fetchData, isLoadi
                                                         ) : (
                                                             <div className="flex items-center gap-1">
                                                                 <span className="text-xs text-slate-400">Gs.</span>
-                                                                <input type="number" min="0" value={editPrice} onChange={(e) => setEditPrice(e.target.value)} aria-label="Precio de envío" className="w-24 px-2 py-0.5 text-sm border border-slate-300 rounded focus:border-[#004080] outline-none text-slate-900" />
+                                                                <input type="number" min="0" value={editPrice} onChange={onWholeNumber(setEditPrice)} aria-label="Precio de envío" className="w-24 px-2 py-0.5 text-sm border border-slate-300 rounded focus:border-[#004080] outline-none text-slate-900" />
                                                             </div>
                                                         )}
                                                     </div>

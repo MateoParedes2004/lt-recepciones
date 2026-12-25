@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { CheckCircle, Download, PlusCircle, Receipt, Share2, Trash2, TriangleAlert, X } from "lucide-react";
 import { apiFetch, readApiError } from "../../lib/api";
 import { computeTotals, formatInvoiceNumber, formatThousands, isValidRuc, linesFromRental, MAX_INVOICE_TOTAL, numberToSpanishWords, toPrintable } from "../../lib/invoice";
+import { onWholeNumber } from "../../lib/whole-number";
 import { useToast } from "./ToastProvider";
 import { useInvoicePdf } from "./useInvoicePdf";
 import ProductCombobox from "./ProductCombobox";
@@ -219,10 +220,10 @@ export default function InvoiceFormModal({ rental, products, onClose, onIssued }
                     <div key={index} className="bg-white p-3 border border-slate-200 rounded-xl shadow-sm">
                       <div className="flex items-center gap-2 flex-wrap">
                         <input type="text" required maxLength={150} placeholder="Descripción" aria-label="Descripción" value={line.description} onChange={(e) => updateLine(index, { description: e.target.value })} className="flex-1 min-w-40 px-3 py-2 border rounded-lg text-sm text-slate-900" />
-                        <input type="number" required min="1" step="1" placeholder="Cant." aria-label="Cantidad" value={line.quantity} onChange={(e) => updateLine(index, { quantity: e.target.value })} className="w-20 px-3 py-2 border rounded-lg text-sm text-center font-bold text-slate-900" />
+                        <input type="number" required min="1" step="1" placeholder="Cant." aria-label="Cantidad" value={line.quantity} onChange={onWholeNumber((v) => updateLine(index, { quantity: v }))} className="w-20 px-3 py-2 border rounded-lg text-sm text-center font-bold text-slate-900" />
                         <div className="relative w-32">
                           <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 text-xs">Gs.</span>
-                          <input type="number" required min="0" step="1" placeholder="Precio" aria-label="Precio unitario con IVA" value={line.unitPrice} onChange={(e) => updateLine(index, { unitPrice: e.target.value })} className="w-full pl-8 pr-2 py-2 border rounded-lg text-sm text-right font-bold text-slate-900" />
+                          <input type="number" required min="0" step="1" placeholder="Precio" aria-label="Precio unitario con IVA" value={line.unitPrice} onChange={onWholeNumber((v) => updateLine(index, { unitPrice: v }))} className="w-full pl-8 pr-2 py-2 border rounded-lg text-sm text-right font-bold text-slate-900" />
                         </div>
                         <select aria-label="Tasa de IVA" value={line.ivaRate} onChange={(e) => updateLine(index, { ivaRate: Number(e.target.value) as IvaRate })} className="px-2 py-2 border rounded-lg text-sm bg-white text-slate-900">
                           <option value={10}>IVA 10 %</option>

@@ -21,6 +21,7 @@ import PaymentsModal, { PaymentMethodPicker } from "./PaymentsModal";
 import DamagesModal from "./DamagesModal";
 import { damageCharges, damageLabel } from "../../lib/damages";
 import { balanceOf, paidOf, paidPercent, hasPendingBalance } from "../../lib/payments";
+import { onWholeNumber } from "../../lib/whole-number";
 
 const formatPYG = (amount: number) => `Gs. ${amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
 const normalize = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
@@ -141,8 +142,8 @@ function DepositFields({ total, value, onChange, idPrefix, forBalance = false }:
           <input
             id={`${idPrefix}-gs`} type="number" min="0" step="1" inputMode="numeric" placeholder="0"
             aria-label={forBalance ? "Pago en guaraníes" : "Seña pagada en guaraníes"}
-            // Un texto que no es número (ej. "1e") llega como "": no se toma como "sin seña"; queda el último monto válido.
-            value={value} onChange={(e) => { if (!e.target.validity.badInput) onChange(e.target.value); }}
+            // Un texto a medio escribir (ej. "1e") no se toma como "sin seña": queda el último monto válido.
+            value={value} onChange={onWholeNumber(onChange)}
             className={`w-full pl-10 pr-2 py-2 border rounded-xl text-slate-900 bg-white ${over ? "border-red-300" : ""}`}
           />
         </div>
@@ -1266,7 +1267,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                         <input
                           type="number" min="0" step="1"
                           value={rentalForm.shippingPrice}
-                          onChange={(e) => setRentalForm({ ...rentalForm, shippingPrice: e.target.value })}
+                          onChange={onWholeNumber((v) => setRentalForm({ ...rentalForm, shippingPrice: v }))}
                           className="w-full pl-10 pr-4 py-2 border rounded-xl text-slate-900"
                           placeholder="0"
                         />
@@ -1348,7 +1349,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                                 <input
                                   type="number" min="0" step="1" disabled={scheduleLocked} placeholder="Precio"
                                   value={item.unitPrice}
-                                  onChange={(e) => updateRentalItem(index, 'unitPrice', e.target.value)}
+                                  onChange={onWholeNumber((v) => updateRentalItem(index, 'unitPrice', v))}
                                   className={`w-full pl-8 pr-2 py-2 border rounded-lg text-sm text-right font-bold text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 ${
                                     priceIsZero ? "border-amber-300 bg-amber-50" : ""
                                   }`}
@@ -1356,7 +1357,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                               </div>
                             </div>
                             <div className="w-20">
-                              <input type="number" required min="1" disabled={scheduleLocked} placeholder="Cant." value={item.quantity} onChange={(e) => updateRentalItem(index, 'quantity', e.target.value)} className="w-full px-3 py-2 border rounded-lg text-sm text-center font-bold text-slate-900 disabled:bg-slate-100 disabled:text-slate-500" />
+                              <input type="number" required min="1" disabled={scheduleLocked} placeholder="Cant." value={item.quantity} onChange={onWholeNumber((v) => updateRentalItem(index, 'quantity', v))} className="w-full px-3 py-2 border rounded-lg text-sm text-center font-bold text-slate-900 disabled:bg-slate-100 disabled:text-slate-500" />
                             </div>
                             {rentalForm.items.length > 1 && !scheduleLocked && (
                               <button type="button" onClick={() => removeRentalItem(index)} aria-label="Quitar este producto" title="Quitar este producto" className="p-2 text-red-500 hover:bg-red-50 rounded-lg cursor-pointer"><Trash2 className="w-5 h-5"/></button>
@@ -1411,7 +1412,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                                 {rawExt > qty && <p role="alert" className="mt-1 text-xs font-medium text-red-600">No podés traer más unidades ({rawExt}) que las pedidas ({qty}).</p>}
                                 <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
                                   <label className="text-xs font-medium text-slate-600">Cuántas son de otra empresa
-                                    <input type="number" min="1" max={qty || undefined} step="1" inputMode="numeric" disabled={scheduleLocked} value={item.extQty} onChange={(e) => updateRentalItem(index, "extQty", e.target.value)} className={`mt-0.5 ${input}`} />
+                                    <input type="number" min="1" max={qty || undefined} step="1" inputMode="numeric" disabled={scheduleLocked} value={item.extQty} onChange={onWholeNumber((v) => updateRentalItem(index, "extQty", v))} className={`mt-0.5 ${input}`} />
                                   </label>
                                   <label className="text-xs font-medium text-slate-600">Empresa o dueño
                                     <input type="text" maxLength={100} disabled={scheduleLocked} value={item.extSupplier} onChange={(e) => updateRentalItem(index, "extSupplier", e.target.value)} placeholder="Ej. Eventos Paraguay" className={`mt-0.5 ${input}`} />
@@ -1420,7 +1421,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                                     <input type="text" maxLength={40} disabled={scheduleLocked} value={item.extPhone} onChange={(e) => updateRentalItem(index, "extPhone", e.target.value)} placeholder="09XX XXX XXX" className={`mt-0.5 ${input}`} />
                                   </label>
                                   <label className="text-xs font-medium text-slate-600">Costo total pagado <span className="font-normal text-slate-400">(opcional, Gs.)</span>
-                                    <input type="number" min="0" step="1" inputMode="numeric" disabled={scheduleLocked} value={item.extCost} onChange={(e) => updateRentalItem(index, "extCost", e.target.value)} placeholder="Se puede cargar después" className={`mt-0.5 ${input}`} />
+                                    <input type="number" min="0" step="1" inputMode="numeric" disabled={scheduleLocked} value={item.extCost} onChange={onWholeNumber((v) => updateRentalItem(index, "extCost", v))} placeholder="Se puede cargar después" className={`mt-0.5 ${input}`} />
                                   </label>
                                   <label className="text-xs font-medium text-slate-600 sm:col-span-2">Nota <span className="font-normal text-slate-400">(opcional)</span>
                                     <input type="text" maxLength={300} disabled={scheduleLocked} value={item.extNote} onChange={(e) => updateRentalItem(index, "extNote", e.target.value)} placeholder="Ej. las retiramos el viernes en su depósito" className={`mt-0.5 ${input}`} />

@@ -6,13 +6,14 @@ import { CheckCircle, PackageX, Plus, Trash2, X } from "lucide-react";
 import { apiFetch, readApiError } from "../../lib/api";
 import { formatGs } from "../../lib/admin-metrics";
 import { damageLabel, damageOptions } from "../../lib/damages";
+import { onWholeNumber } from "../../lib/whole-number";
 import type { Rental, RentalDamage } from "../../types";
 import { useToast } from "./ToastProvider";
 
 type Row = { id: number; option: string; quantity: string; charge: string; note: string };
 type NewDamage = { productId: number; quantity: number; external: boolean; charge?: number; note?: string };
 
-// Solo dígitos: el campo numérico lee "150.000" (como se escriben los guaraníes) como 150.
+// Solo dígitos (por si algo se cuela además de onWholeNumber): "150.000" no puede guardarse como 150.
 const DIGITS = /^\d+$/;
 
 let nextRowId = 1;
@@ -222,7 +223,7 @@ export default function DamagesModal({ rental: initial, mode, canDelete, onClose
                       Cantidad
                       <input
                         type="number" min="1" step="1" inputMode="numeric" required
-                        value={r.quantity} onChange={(e) => { if (!e.target.validity.badInput) setRow(r.id, { quantity: e.target.value }); }}
+                        value={r.quantity} onChange={onWholeNumber((v) => setRow(r.id, { quantity: v }))}
                         className="px-2 py-2 border rounded-xl text-slate-900 bg-white w-full"
                       />
                     </label>
@@ -232,7 +233,7 @@ export default function DamagesModal({ rental: initial, mode, canDelete, onClose
                         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">Gs.</span>
                         <input
                           type="number" min="0" step="1" inputMode="numeric" placeholder="0"
-                          value={r.charge} onChange={(e) => { if (!e.target.validity.badInput) setRow(r.id, { charge: e.target.value }); }}
+                          value={r.charge} onChange={onWholeNumber((v) => setRow(r.id, { charge: v }))}
                           className="w-full pl-10 pr-2 py-2 border rounded-xl text-slate-900 bg-white"
                         />
                       </div>
