@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ShoppingCart, Check, X, Minus, Plus } from "lucide-react";
 import { useCart } from "./CartProvider";
+import { onWholeNumber } from "../lib/whole-number";
 import type { Product } from "../types";
 
 // popupFullWidth: el selector de cantidad ocupa el ancho de la tarjeta (para
@@ -31,8 +32,7 @@ export default function AddToCartButton({ product, popupFullWidth = false }: { p
     if (current < product.totalStock) setQuantity(current + 1);
   };
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value;
+  const handleInputChange = (val: string) => {
     if (val === "") {
       setQuantity("");
       return;
@@ -107,7 +107,7 @@ export default function AddToCartButton({ product, popupFullWidth = false }: { p
               min="1"
               max={product.totalStock}
               value={quantity}
-              onChange={handleInputChange}
+              onChange={onWholeNumber(handleInputChange)}
               onBlur={handleBlur}
               className="w-10 text-center text-sm font-bold text-slate-900 bg-transparent focus:outline-none hide-arrows"
               style={{ MozAppearance: 'textfield' }}

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Minus, Plus, ShoppingBag, CheckCircle2, AlertCircle } from "lucide-react"; // 👇 Agregamos AlertCircle
 import { useCart } from "./CartProvider"; 
+import { onWholeNumber } from "../lib/whole-number";
 import type { Product } from "../types";
 
 export default function ProductActions({ product }: { product: Product }) {
@@ -47,9 +48,7 @@ export default function ProductActions({ product }: { product: Product }) {
     }
   };
 
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = e.target.value;
-    
+  const handleInputChange = (val: string) => {
     if (val === "") {
       setQuantity("");
       setStockError(false);
@@ -150,7 +149,7 @@ export default function ProductActions({ product }: { product: Product }) {
             min="1"
             max={product.totalStock}
             value={quantity}
-            onChange={handleInputChange}
+            onChange={onWholeNumber(handleInputChange)}
             onBlur={handleBlur}
             className="font-bold text-slate-900 text-lg w-16 text-center focus:outline-none bg-transparent hide-arrows"
             style={{ MozAppearance: 'textfield' }} 
