@@ -14,8 +14,8 @@ export type TrackEvent =
   | "availability_check" // consultó disponibilidad en el carrito (key = fecha del evento AAAA-MM-DD)
   | "whatsapp_click"; // tocó un botón de WhatsApp (key = cuál)
 
-// Rutas del dueño: entrar a su propio panel no es tráfico del sitio.
-const INTERNAL_ROUTES = ["/admin", "/iniciar-sesion"];
+// No son tráfico del sitio: el panel del dueño y el presupuesto que abre quien ya es su cliente.
+const INTERNAL_ROUTES = ["/admin", "/iniciar-sesion", "/presupuesto"];
 
 export function isInternalRoute(pathname: string): boolean {
   return INTERNAL_ROUTES.some((r) => pathname === r || pathname.startsWith(`${r}/`));

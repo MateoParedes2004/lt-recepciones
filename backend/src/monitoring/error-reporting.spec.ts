@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/node';
 import {
   createRateLimiter,
+  hideKeys,
   initErrorReporting,
   reportFatalError,
   reportUnexpectedError,
@@ -55,6 +56,22 @@ describe('error-reporting', () => {
     reportUnexpectedError(new Error('x'), { method: 'GET', path: '/a' });
     await Sentry.flush(500);
     expect(sent).toHaveLength(0);
+  });
+
+  it('la clave de un link secreto (calendario o presupuesto) no se manda', async () => {
+    const calendar = `/calendar/feed/${'aB3_-'.repeat(8)}xyz.ics`;
+    const quote = `/quotes/${'a1'.repeat(16)}/accept`;
+    expect(hideKeys(calendar)).toBe('/calendar/feed/:clave.ics');
+    expect(hideKeys('/rentals/1234567890/payments')).toBe(
+      '/rentals/1234567890/payments',
+    );
+
+    const sent: Sentry.Event[] = [];
+    initErrorReporting({ SENTRY_DSN: DSN }, fakeTransport(sent));
+    reportUnexpectedError(new Error('x'), { method: 'POST', path: quote });
+    await Sentry.flush(2_000);
+    expect(sent[0].tags).toMatchObject({ route: '/quotes/:clave/accept' });
+    expect(JSON.stringify(sent[0])).not.toContain('a1a1a1');
   });
 
   it('manda el error con método y ruta, sin datos de personas', async () => {

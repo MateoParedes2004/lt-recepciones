@@ -267,7 +267,6 @@ export class AnalyticsService {
     // No bloquea ni demora la respuesta al carrito: si falla, el pedido ya
     // quedó guardado y va a aparecer igual en "Pedidos por confirmar".
     void this.emailService.notifyNewOrder({
-      id: intent.id,
       totalAmount: dto.totalAmount,
       cityName: dto.cityName ?? null,
       eventDate: eventDate ?? null,

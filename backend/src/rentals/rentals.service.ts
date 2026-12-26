@@ -13,6 +13,7 @@ import { acceptsColor } from '../common/categories';
 import { findUnprintable } from '../common/printable';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { syncCustomerLink } from '../customers/customer-link';
+import { changedSinceAccepted } from '../quotes/quote-version';
 import { nextNumber } from './numbering';
 import { DamageDto } from './dto/damage.dto';
 import { assertDamagesFit, chargesOf, ownUnitsByProduct } from './damages';
@@ -234,19 +235,16 @@ export class RentalsService {
       : { externalQuantity: 0, externalSupplier: null, externalPhone: null, externalCost: null, externalNote: null };
   }
 
-  /** Lo que devuelve la API: el alquiler con su etapa y cuánto pagó el cliente. */
-  private withPhase<
-    T extends {
-      status: string;
-      eventDate: Date;
-      returnDate: Date;
-      payments: { amount: number }[];
-    },
-  >(rental: T, today?: number) {
+  /** Lo que devuelve la API: el alquiler con su etapa, cuánto pagó el cliente y si el presupuesto cambió después de que lo aceptó. */
+  private withPhase(
+    rental: Prisma.RentalGetPayload<{ include: typeof RENTAL_INCLUDE }>,
+    today?: number,
+  ) {
     return {
       ...rental,
       ...derivePhase(rental, today),
       paidAmount: paidTotal(rental.payments),
+      quoteChangedSinceAccepted: changedSinceAccepted(rental),
     };
   }
 

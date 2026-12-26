@@ -324,7 +324,8 @@ function namesList(names: string[], max = 2): string {
 /**
  * Lo que el dueño tiene que resolver: retiros atrasados, productos casi
  * agotados en las próximas 2 semanas, pedidos por WhatsApp sin confirmar,
- * presupuestos con el evento encima y entregas próximas sin ubicación.
+ * presupuestos que el cliente aceptó o con el evento encima y entregas
+ * próximas sin ubicación.
  */
 export function buildAlerts(
   rentals: Rental[],
@@ -388,10 +389,22 @@ export function buildAlerts(
     });
   }
 
-  const quotes = rentals.filter((r) => {
-    const d = dayOf(r.eventDate);
-    return r.status === "PRESUPUESTO" && d >= today && d <= today + 7;
-  });
+  // Presupuestos vigentes: los que el cliente ya aceptó desde el link van primero y aparte.
+  const openQuotes = rentals.filter((r) => r.status === "PRESUPUESTO" && dayOf(r.eventDate) >= today);
+  const isAccepted = (r: Rental) => !!r.quoteAcceptedAt && !r.quoteChangedSinceAccepted;
+  const accepted = openQuotes.filter(isAccepted);
+  if (accepted.length) {
+    alerts.push({
+      id: "aceptados",
+      tone: "ambar",
+      title: `${accepted.length} ${plural(accepted.length, "presupuesto aceptado por el cliente", "presupuestos aceptados por el cliente")}`,
+      detail: `${plural(accepted.length, "Confirmalo", "Confirmalos")} para reservar el stock: ${namesList(accepted.map((r) => r.clientName))}`,
+      target: "quotes",
+      search: accepted.length === 1 ? accepted[0].clientName : undefined,
+    });
+  }
+
+  const quotes = openQuotes.filter((r) => !isAccepted(r) && dayOf(r.eventDate) <= today + 7);
   if (quotes.length) {
     alerts.push({
       id: "presupuestos",

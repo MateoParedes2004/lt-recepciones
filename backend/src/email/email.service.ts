@@ -3,12 +3,18 @@ import { Resend } from 'resend';
 import { formatDayIndex, toDayIndex } from '../common/timezone';
 
 export interface NewOrderEmailData {
-  id: number;
   totalAmount: number;
   cityName: string | null;
   eventDate: Date | null;
   returnDate: Date | null;
   items: { productName: string; quantity: number; color?: string | null }[];
+}
+
+export interface QuoteAcceptedEmailData {
+  quoteNumber: number | null;
+  clientName: string;
+  totalPrice: number;
+  eventDate: Date;
 }
 
 const formatPYG = (amount: number) =>
@@ -30,8 +36,9 @@ const escapeHtml = (text: string) =>
 
 /**
  * Avisa por mail cuando llega un pedido nuevo por WhatsApp (ver
- * AnalyticsService.registrarCheckoutIntent). Usa Resend porque mandar desde
- * Gmail directo con nodemailer es poco confiable para correo automático
+ * AnalyticsService.registrarCheckoutIntent) y cuando un cliente acepta su
+ * presupuesto desde el link (ver QuotesService.accept). Usa Resend porque mandar
+ * desde Gmail directo con nodemailer es poco confiable para correo automático
  * (terminan en spam o Gmail lo bloquea). Sin RESEND_API_KEY configurada, no
  * manda nada pero tampoco rompe nada: el pedido se sigue guardando igual y
  * aparece en el panel — el mail es un aviso extra, no la fuente de verdad.
@@ -70,8 +77,6 @@ export class EmailService {
   }
 
   async notifyNewOrder(order: NewOrderEmailData): Promise<void> {
-    if (!this.resend || !this.adminEmail) return;
-
     const itemsHtml = order.items
       .map(
         (i) =>
@@ -86,12 +91,9 @@ export class EmailService {
       ? escapeHtml(order.cityName)
       : 'Sin especificar';
 
-    try {
-      await this.resend.emails.send({
-        from: 'LT Recepciones <onboarding@resend.dev>',
-        to: this.adminEmail,
-        subject: `Nuevo pedido por WhatsApp: ${formatPYG(order.totalAmount)}`,
-        html: `
+    await this.send(
+      `Nuevo pedido por WhatsApp: ${formatPYG(order.totalAmount)}`,
+      `
           <h2>Nuevo pedido por WhatsApp</h2>
           <p><strong>Total estimado:</strong> ${formatPYG(order.totalAmount)}</p>
           <p><strong>Fechas:</strong> ${dateLine}</p>
@@ -100,11 +102,38 @@ export class EmailService {
           <ul>${itemsHtml}</ul>
           <p>Respondé al cliente por WhatsApp como siempre. Cuando cierren el trato, confirmalo desde el panel en Alquileres, en el cartel "Pedidos nuevos por WhatsApp" (ya va a estar precargado con estos datos).</p>
         `,
+    );
+  }
+
+  async notifyQuoteAccepted(quote: QuoteAcceptedEmailData): Promise<void> {
+    const label = `Presupuesto Nº ${quote.quoteNumber ?? '—'}`;
+    await this.send(
+      `${label} aceptado: ${formatPYG(quote.totalPrice)}`,
+      `
+          <h2>Un cliente aceptó su presupuesto</h2>
+          <p><strong>${label}:</strong> ${escapeHtml(quote.clientName)}</p>
+          <p><strong>Total:</strong> ${formatPYG(quote.totalPrice)}</p>
+          <p><strong>Fecha del evento:</strong> ${formatDayIndex(toDayIndex(quote.eventDate))}</p>
+          <p>Todavía no reserva stock: confirmalo desde el panel, en Presupuestos.</p>
+        `,
+    );
+  }
+
+  /** Nunca lanza: es un aviso, no puede tirar abajo lo que ya se guardó. */
+  private async send(subject: string, html: string): Promise<void> {
+    if (!this.resend || !this.adminEmail) return;
+    try {
+      const { error } = await this.resend.emails.send({
+        from: 'LT Recepciones <onboarding@resend.dev>',
+        to: this.adminEmail,
+        subject,
+        html,
       });
+      // Un rechazo (clave vencida, destinatario no permitido) no lanza: Resend lo devuelve acá.
+      if (error) throw new Error(`${error.name}: ${error.message}`);
     } catch (error) {
-      // Nunca debe tirar abajo el registro del pedido: es un aviso, no la fuente de verdad.
       this.logger.error(
-        `No se pudo mandar el aviso por mail del pedido #${order.id}.`,
+        `No se pudo mandar el aviso por mail "${subject}".`,
         error instanceof Error ? error.stack : error,
       );
     }

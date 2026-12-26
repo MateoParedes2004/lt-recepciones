@@ -189,6 +189,26 @@ export interface Rental {
   invoices?: RentalInvoiceSummary[];
   /** Lo roto o faltante en la devolución (el cobro ya está en totalPrice). */
   damages?: RentalDamage[];
+  /** Cuándo aceptó el cliente el presupuesto desde el link (null = no lo aceptó). */
+  quoteAcceptedAt?: string | null;
+  /** true: después de que lo aceptó cambió algo de lo que vio (productos, precios, fechas…): tiene que aceptarlo de nuevo. */
+  quoteChangedSinceAccepted?: boolean;
+}
+/** Lo que ve el cliente al abrir el link de su presupuesto (GET /quotes/:clave). */
+export interface PublicQuote {
+  number: number | null;
+  /** ACTIVO = el dueño ya lo confirmó. */
+  status: "PRESUPUESTO" | "ACTIVO";
+  clientName: string;
+  eventDate: string;
+  returnDate: string;
+  city: { name: string } | null;
+  shippingPrice: number;
+  items: { productId: number; quantity: number; unitPrice: number; color: string | null; product: { name: string } }[];
+  acceptedAt: string | null;
+  changedSinceAccepted: boolean;
+  /** Huella de lo que se muestra: viaja al aceptar, para no aceptar a ciegas algo que cambió. */
+  version: string;
 }
 
 // ==========================================

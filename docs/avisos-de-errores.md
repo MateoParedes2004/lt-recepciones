@@ -13,7 +13,7 @@ del backend quedan solo en el registro de Render).
 | Se envía | No se envía nunca |
 |---|---|
 | El error y en qué parte del código ocurrió | Nombres, teléfonos, direcciones ni nada de lo que se escribe en formularios |
-| Backend: método y ruta (ej. `POST /rentals`), sin la parte `?…` | Cookies, encabezados, contraseñas, tokens |
+| Backend: método y ruta (ej. `POST /rentals`), sin la parte `?…` | Cookies, encabezados, contraseñas, tokens y la clave de los links secretos (calendario, presupuesto) |
 | Navegador: la página y las líneas del error (todo sin `?…`), si fue en el **panel** o en el **sitio**, y el navegador | La dirección IP o datos del usuario |
 | Entorno (`production`, `preview`, `development`) y versión (commit) | Datos de la base |
 

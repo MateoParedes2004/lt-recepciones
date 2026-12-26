@@ -1,6 +1,7 @@
 import {
   ArgumentsHost,
   BadRequestException,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -9,19 +10,20 @@ import { AllExceptionsFilter } from './all-exceptions.filter';
 import { reportUnexpectedError } from '../../monitoring/error-reporting';
 
 jest.mock('../../monitoring/error-reporting', () => ({
+  ...jest.requireActual<object>('../../monitoring/error-reporting'),
   reportUnexpectedError: jest.fn(),
 }));
 const reported = reportUnexpectedError as jest.MockedFunction<
   typeof reportUnexpectedError
 >;
 
-function run(exception: unknown) {
+function run(exception: unknown, url = '/x?dni=123') {
   const json = jest.fn();
   const status = jest.fn().mockReturnValue({ json });
   const host = {
     switchToHttp: () => ({
       getResponse: () => ({ status }),
-      getRequest: () => ({ method: 'GET', url: '/x?dni=123', path: '/x' }),
+      getRequest: () => ({ method: 'GET', url, path: url.split('?')[0] }),
     }),
   } as unknown as ArgumentsHost;
   new AllExceptionsFilter().catch(exception, host);
@@ -74,6 +76,15 @@ describe('AllExceptionsFilter', () => {
     const { code, body } = run(new Error('secreto interno'));
     expect(code).toBe(500);
     expect(body.message).not.toMatch(/secreto/);
+  });
+
+  it('la clave de un link secreto no queda en el registro del servidor', () => {
+    const log = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    run(new Error('boom'), `/quotes/${'a1'.repeat(16)}/accept`);
+    expect(log.mock.calls[0][0]).toBe(
+      'GET /quotes/:clave/accept -> error no controlado',
+    );
+    log.mockRestore();
   });
 
   it('las excepciones de Nest conservan su status', () => {

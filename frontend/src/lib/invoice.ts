@@ -1,7 +1,7 @@
 // Utilidades de facturación que usa el panel (formulario, lista y PDF). Las
 // reglas fiscales "de verdad" las aplica el backend (backend/src/invoices/fiscal.ts);
 // acá se repiten solo para mostrar la vista previa y avisar errores antes de enviar.
-import type { IvaRate, Rental } from "../types";
+import type { IvaRate, Rental, RentalItem } from "../types";
 import { describeWithColor } from "./manteles";
 import { damageLabel } from "./damages";
 
@@ -79,8 +79,12 @@ export function computeTotals(lines: Pick<InvoiceLine, "quantity" | "unitPrice" 
  * Las líneas de un alquiler tal como van en la factura o el presupuesto: un
  * renglón por producto con su precio del alquiler, y el envío como
  * "Transporte" (igual que en el talonario). Lo cobrado por roturas, aparte.
+ * También arma los del link del presupuesto (PublicQuote), para que el cliente
+ * vea lo mismo que en el PDF.
  */
-export function linesFromRental(rental: Rental): InvoiceLine[] {
+export function linesFromRental(rental: Pick<Rental, "shippingPrice" | "damages"> & {
+  items: (Pick<RentalItem, "productId" | "quantity" | "unitPrice" | "color"> & { product?: { name: string; pricePerDay?: number } })[];
+}): InvoiceLine[] {
   const lines: InvoiceLine[] = rental.items.map((item) => ({
     // Un mantel con color elegido sale como "Mantel para Tablón (Negro)".
     description: describeWithColor(item.product?.name ?? "Producto", item.color),

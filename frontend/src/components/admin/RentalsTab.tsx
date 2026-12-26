@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Trash2, Search, X, CheckCircle, CalendarDays, PlusCircle, MapPin, Pencil, Ban, RotateCcw, TriangleAlert, List, LayoutGrid, ChevronDown, ChevronUp, Users, Star, FileText, Receipt, BadgeCheck, Navigation, LocateFixed, StickyNote, MessageCircle, PackageX } from "lucide-react";
+import { Plus, Trash2, Search, X, CheckCircle, CalendarDays, PlusCircle, MapPin, Pencil, Ban, RotateCcw, TriangleAlert, List, LayoutGrid, ChevronDown, ChevronUp, Users, Star, FileText, Receipt, BadgeCheck, Navigation, LocateFixed, StickyNote, MessageCircle, PackageX, Link2 } from "lucide-react";
 import { apiFetch, readApiError } from "../../lib/api";
 import { formatInvoiceNumber, sharePdf } from "../../lib/invoice";
 import { useToast } from "./ToastProvider";
@@ -13,7 +13,7 @@ import type { Product, Rental, City, RentalPhase, PaymentMethod, CheckoutIntent,
 import { quoteShipping } from "../../lib/shipping";
 import { MAX_COLOR_LENGTH, acceptsColor, describeWithColor } from "../../lib/manteles";
 import { extractLink, formatKm, isSafeLink, mapsDirectionsUrl, mapsPointUrl } from "../../lib/maps";
-import { BUSINESS, toWhatsappNumber, whatsappLinkTo } from "../../lib/site";
+import { BUSINESS, absoluteUrl, toWhatsappNumber, whatsappLinkTo } from "../../lib/site";
 import RentalsCalendar from "./RentalsCalendar";
 import ProductCombobox, { type ComboboxOption } from "./ProductCombobox";
 import PendingOrdersPanel from "./PendingOrdersPanel";
@@ -113,6 +113,15 @@ function PhaseBadge({ rental }: { rental: Rental }) {
     default:
       return <span className="px-3 py-1 bg-slate-100 text-slate-500 rounded-full text-xs font-bold border border-slate-200">ANULADO</span>;
   }
+}
+
+/** En la lista: si el cliente aceptó el presupuesto desde el link, y si sigue siendo lo que aceptó. */
+function QuoteAcceptance({ rental }: { rental: Rental }) {
+  if (rental.status !== "PRESUPUESTO" || !rental.quoteAcceptedAt) return null;
+  const date = new Date(rental.quoteAcceptedAt).toLocaleDateString("es-PY");
+  return rental.quoteChangedSinceAccepted
+    ? <p className="text-xs text-amber-700 mt-1.5 max-w-44">Lo aceptó el {date}, pero después cambió: tiene que aceptarlo de nuevo.</p>
+    : <p className="text-xs font-bold text-emerald-700 mt-1.5 max-w-44">Aceptado por el cliente el {date}</p>;
 }
 
 // Seña: lo que se escribe en el campo ("" = sin seña) y su valor en Gs. enteros.
@@ -303,8 +312,10 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
   const editingQuote = editingRental?.status === "PRESUPUESTO";
   // Alquiler que se está facturando (abre el formulario de factura).
   const [invoicingRental, setInvoicingRental] = useState<Rental | null>(null);
-  const [messagingRental, setMessagingRental] = useState<Rental | null>(null);
+  // Mensaje de WhatsApp para el cliente (con quoteUrl, el que envía el link del presupuesto).
+  const [messaging, setMessaging] = useState<{ rental: Rental; quoteUrl?: string } | null>(null);
   const [quotePdfBusyId, setQuotePdfBusyId] = useState<number | null>(null);
+  const [quoteLinkBusyId, setQuoteLinkBusyId] = useState<number | null>(null);
   // Presupuesto que se está confirmando (ventana con la seña) y la seña escrita.
   const [confirmingQuote, setConfirmingQuote] = useState<Rental | null>(null);
   const [confirmDeposit, setConfirmDeposit] = useState("");
@@ -885,6 +896,22 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
     }
   };
 
+  // Link para que el cliente vea el presupuesto y lo acepte. El servidor crea la clave la primera
+  // vez; después es siempre el mismo link, y muestra el presupuesto como está en ese momento.
+  const openQuoteLink = async (r: Rental) => {
+    setQuoteLinkBusyId(r.id);
+    try {
+      const res = await apiFetch(`/quotes/link/${r.id}`, { method: "POST" });
+      if (!res.ok) { toast.error(`No se pudo crear el link: ${await readApiError(res)}`); return; }
+      const { token }: { token: string } = await res.json();
+      setMessaging({ rental: r, quoteUrl: absoluteUrl(`/presupuesto#${token}`) });
+    } catch {
+      toast.error("Error de conexión. Revisá tu internet e intentá de nuevo.");
+    } finally {
+      setQuoteLinkBusyId(null);
+    }
+  };
+
   // Abre WhatsApp con el mensaje para pedirle una reseña en Google al cliente
   // (solo en alquileres devueltos). Las reseñas son lo que más pesa para
   // aparecer en Google Maps y para que un cliente nuevo confíe.
@@ -1063,6 +1090,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                   </td>
                   <td className="px-6 py-4">
                     <PhaseBadge rental={rental} />
+                    <QuoteAcceptance rental={rental} />
                     {rental.status === "DEVUELTO" && rental.returnedAt && (
                       <p className="text-xs text-slate-500 mt-1.5">Devuelto el {new Date(rental.returnedAt).toLocaleDateString('es-PY')}</p>
                     )}
@@ -1079,6 +1107,9 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                           </button>
                           <button onClick={() => sendQuotePdf(rental)} disabled={quotePdfBusyId === rental.id} title="Enviar el presupuesto en PDF (WhatsApp, correo…)" className="flex items-center justify-end w-full text-sm font-bold text-[#004080] hover:text-[#00294f] bg-[#e8f0f8] hover:bg-[#d3e3f2] px-3 py-2 rounded-lg transition-colors cursor-pointer disabled:opacity-60">
                             <FileText className="w-4 h-4 mr-1" /> {quotePdfBusyId === rental.id ? "Generando..." : "PDF presupuesto"}
+                          </button>
+                          <button onClick={() => openQuoteLink(rental)} disabled={quoteLinkBusyId === rental.id} title="Enviar un link para que el cliente vea el presupuesto y lo acepte" className="flex items-center justify-end w-full text-sm font-bold text-[#004080] hover:text-[#00294f] bg-[#e8f0f8] hover:bg-[#d3e3f2] px-3 py-2 rounded-lg transition-colors cursor-pointer disabled:opacity-60">
+                            <Link2 className="w-4 h-4 mr-1" /> {quoteLinkBusyId === rental.id ? "Creando..." : "Enviar link"}
                           </button>
                         </>
                       )}
@@ -1101,7 +1132,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                       )}
                       {rental.status === "ACTIVO" && (
                         <button
-                          onClick={() => setMessagingRental(rental)}
+                          onClick={() => setMessaging({ rental })}
                           disabled={!toWhatsappNumber(rental.clientPhone)}
                           title={toWhatsappNumber(rental.clientPhone) ? "Confirmación de reserva o recordatorio por WhatsApp" : "Cargá el teléfono del cliente para poder escribirle"}
                           className="flex items-center justify-end w-full text-sm font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-3 py-2 rounded-lg transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
@@ -1613,7 +1644,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
         // Borrar una rotura es del dueño, como borrar un pago.
         <DamagesModal rental={damagesFor.rental} mode={damagesFor.mode} canDelete={canDeletePayments} onClose={() => setDamagesFor(null)} onChanged={fetchData} />
       )}
-      {messagingRental && <WhatsappMessageModal rental={messagingRental} onClose={() => setMessagingRental(null)} />}
+      {messaging && <WhatsappMessageModal {...messaging} onClose={() => setMessaging(null)} />}
       {invoicingRental && (
         <InvoiceFormModal rental={invoicingRental} products={products} onClose={() => setInvoicingRental(null)} onIssued={fetchData} />
       )}

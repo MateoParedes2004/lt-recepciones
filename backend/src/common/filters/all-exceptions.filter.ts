@@ -8,7 +8,10 @@ import {
 } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { prismaErrorCode } from '../prisma-error-code';
-import { reportUnexpectedError } from '../../monitoring/error-reporting';
+import {
+  hideKeys,
+  reportUnexpectedError,
+} from '../../monitoring/error-reporting';
 
 // Errores conocidos de Prisma que son situaciones normales de uso (no fallas
 // del servidor) y por eso se traducen a un status y mensaje claros en vez de
@@ -71,7 +74,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
     if (!isHttpException && !prismaError) {
       this.logger.error(
-        `${request.method} ${request.url} -> error no controlado`,
+        `${request.method} ${hideKeys(request.url)} -> error no controlado`,
         exception instanceof Error ? exception.stack : String(exception),
       );
     }

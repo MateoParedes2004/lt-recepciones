@@ -15,6 +15,7 @@ import { RoutingModule } from './routing/routing.module';
 import { UsersModule } from './users/users.module';
 import { CustomersModule } from './customers/customers.module';
 import { CalendarModule } from './calendar/calendar.module';
+import { QuotesModule } from './quotes/quotes.module';
 import { AppController } from './app.controller';
 
 @Module({
@@ -36,6 +37,7 @@ import { AppController } from './app.controller';
     UsersModule,
     CustomersModule,
     CalendarModule,
+    QuotesModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],

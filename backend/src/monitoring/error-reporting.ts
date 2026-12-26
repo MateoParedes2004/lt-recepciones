@@ -153,6 +153,13 @@ export function initErrorReporting(
 }
 
 /**
+ * Los links secretos (calendario, presupuesto) llevan su clave en la ruta: quien
+ * la tenga ve datos de clientes, así que no se escribe en ningún registro.
+ */
+export const hideKeys = (path: string): string =>
+  path.replace(/[\w-]{32,}/g, ':clave');
+
+/**
  * Reporta un error inesperado de un pedido HTTP. `path` va sin la parte de
  * "?…" (puede traer texto buscado por un visitante).
  */
@@ -161,13 +168,11 @@ export function reportUnexpectedError(
   request: { method: string; path: string },
 ): void {
   if (!enabled) return;
+  const path = hideKeys(request.path);
   Sentry.withScope((scope) => {
     scope.setTag('method', request.method);
-    scope.setTag('route', request.path);
-    scope.setContext('pedido', {
-      method: request.method,
-      path: request.path,
-    });
+    scope.setTag('route', path);
+    scope.setContext('pedido', { method: request.method, path });
     Sentry.captureException(error);
   });
 }

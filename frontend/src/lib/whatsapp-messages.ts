@@ -69,6 +69,16 @@ export function confirmationMessage(r: Rental): string {
   return lines.join("\n");
 }
 
+/** El link para que el cliente vea su presupuesto y lo acepte. */
+export function quoteLinkMessage(r: Rental, url: string): string {
+  return [
+    `${greeting(r)} Le enviamos su presupuesto de ${BUSINESS.name}:`,
+    url,
+    "Ahí puede ver el detalle y, si está de acuerdo, aceptarlo.",
+    "Si desea cambiar algo, por favor avísenos por este medio. Muchas gracias.",
+  ].join("\n");
+}
+
 /** "hoy sábado 24/12" / "mañana sábado 24/12" / "el sábado 24/12". */
 function whenLabel(day: number, today: number): string {
   if (day === today) return `hoy ${dayLabel(day)}`;
