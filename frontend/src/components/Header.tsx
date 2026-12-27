@@ -65,7 +65,15 @@ export default function Header({ initialCategories = [] }: { initialCategories?:
     } else {
       document.body.style.overflow = 'unset';
     }
-    return () => { document.body.style.overflow = 'unset'; };
+    // Al girar una tablet se pasa al menú de escritorio (lg): si el del celular
+    // quedara abierto, estaría oculto pero la página seguiría sin poder bajar.
+    const desktop = window.matchMedia('(min-width: 64rem)');
+    const close = () => setIsMenuOpen(false);
+    desktop.addEventListener('change', close);
+    return () => {
+      document.body.style.overflow = 'unset';
+      desktop.removeEventListener('change', close);
+    };
   }, [isMenuOpen]);
 
   if (isAdmin) return null;
@@ -99,7 +107,7 @@ export default function Header({ initialCategories = [] }: { initialCategories?:
             </Link>
 
             {/* MENÚ DE ESCRITORIO */}
-            <div className="hidden md:flex items-center space-x-8">
+            <div className="hidden lg:flex items-center space-x-8">
               <nav className="flex space-x-8 items-center">
                 
                 {/* BOTÓN CATÁLOGOS */}
@@ -194,7 +202,7 @@ export default function Header({ initialCategories = [] }: { initialCategories?:
             </div>
 
             {/* MÓVIL */}
-            <div className="md:hidden flex items-center gap-2">
+            <div className="lg:hidden flex items-center gap-2">
               <ThemeToggle className="p-2.5 text-slate-900 dark:text-slate-100 hover:text-blue-900 dark:hover:text-[#3b9dff] hover:bg-blue-50 dark:hover:bg-slate-800 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl transition-colors cursor-pointer" />
               <button
                 onClick={() => setIsMenuOpen(true)}
@@ -211,11 +219,11 @@ export default function Header({ initialCategories = [] }: { initialCategories?:
 
       {/* MENÚ MÓVIL SIDEBAR */}
       <div 
-        className={`md:hidden fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 transition-opacity duration-300 ${isMenuOpen ? 'opacity-100 visible' : 'opacity-0 invisible'}`}
+        className={`lg:hidden fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 transition-opacity duration-300 ${isMenuOpen ? 'opacity-100 visible' : 'opacity-0 invisible'}`}
         onClick={() => setIsMenuOpen(false)}
       ></div>
 
-      <div className={`md:hidden fixed top-0 right-0 h-dvh w-[80vw] max-w-[320px] bg-white dark:bg-slate-950 shadow-2xl z-50 transform transition-transform duration-300 ease-out flex flex-col ${isMenuOpen ? 'translate-x-0' : 'translate-x-full'}`}>
+      <div className={`lg:hidden fixed top-0 right-0 h-dvh w-[80vw] max-w-[320px] bg-white dark:bg-slate-950 shadow-2xl z-50 transform transition-transform duration-300 ease-out flex flex-col ${isMenuOpen ? 'translate-x-0' : 'translate-x-full'}`}>
         
         <div className="flex items-center justify-between p-5 border-b border-slate-100 dark:border-slate-800">
           <Link href="/" onClick={() => setIsMenuOpen(false)} aria-label="LT Recepciones, ir al inicio" className="flex items-center">
