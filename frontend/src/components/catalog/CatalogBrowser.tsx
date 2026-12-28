@@ -328,6 +328,7 @@ export default function CatalogBrowser({ categories }: { categories: Category[] 
                                   <Highlight text={product.name} q={liveQ} />
                                 </p>
                                 <p className="font-serif font-bold text-[#004080] dark:text-[#3b9dff] text-base mt-1">{formatPYG(product.pricePerDay)}</p>
+                                {product.isUnavailable && <p className="text-xs font-bold text-slate-500 dark:text-slate-400">No disponible</p>}
                               </div>
                             </Link>
                           </li>

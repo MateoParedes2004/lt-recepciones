@@ -5,6 +5,7 @@ import ProductActions from "../ProductActions";
 import { ProductImageAnimator, ProductInfoAnimator } from "../ProductDetailAnimator";
 import ProductCard from "./ProductCard";
 import ProductPlaceholder from "./ProductPlaceholder";
+import UnavailableOverlay from "./UnavailableOverlay";
 import Breadcrumbs from "./Breadcrumbs";
 import JsonLd from "../JsonLd";
 import TrackView from "../TrackView";
@@ -23,6 +24,7 @@ export default function ProductDetail({ product, category }: { product: Product;
   const categoryName = category?.name ?? product.category?.name;
   const url = absoluteUrl(productPath(product));
   const price = Number(product.pricePerDay) || 0;
+  const canOrder = !product.isUnavailable && product.totalStock > 0;
   const description = product.description?.trim() || fallbackDescription(product);
 
   // Hasta 4 productos del mismo rubro, para seguir mirando sin volver atrás.
@@ -55,7 +57,7 @@ export default function ProductDetail({ product, category }: { product: Product;
             url,
             priceCurrency: "PYG",
             price,
-            availability: product.totalStock > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
+            availability: canOrder ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
             businessFunction: "http://purl.org/goodrelations/v1#LeaseOut",
             areaServed: "Asunción y Gran Asunción",
             seller: { "@id": `${SITE_URL}/#negocio` },
@@ -97,6 +99,7 @@ export default function ProductDetail({ product, category }: { product: Product;
               ) : (
                 <ProductPlaceholder size="detail" />
               )}
+              {product.isUnavailable && <UnavailableOverlay size="detail" />}
               <ProductImageAnimator>
                 {category ? (
                   <Link href={categoryPath(category)} className="absolute top-0 left-0 bg-white/90 dark:bg-slate-950/90 backdrop-blur-sm px-4 py-1.5 rounded-full shadow-sm border border-slate-200 dark:border-slate-700 hover:border-[#004080] dark:hover:border-[#3b9dff] transition-colors">
@@ -130,7 +133,7 @@ export default function ProductDetail({ product, category }: { product: Product;
 
                 <div className="space-y-4 mb-10 border-t border-slate-100 dark:border-slate-800 pt-8">
                   <div className="flex items-center">
-                    {product.totalStock > 0 ? (
+                    {canOrder ? (
                       <>
                         <CheckCircle className="w-5 h-5 text-emerald-500 mr-2" />
                         <span className="font-medium text-slate-700 dark:text-slate-300">Stock disponible para alquilar</span>
@@ -138,14 +141,14 @@ export default function ProductDetail({ product, category }: { product: Product;
                     ) : (
                       <>
                         <AlertCircle className="w-5 h-5 text-red-500 mr-2" />
-                        <span className="font-medium text-slate-700 dark:text-slate-300">Sin stock momentáneamente</span>
+                        <span className="font-medium text-slate-700 dark:text-slate-300">{product.isUnavailable ? "No disponible por el momento" : "Sin stock momentáneamente"}</span>
                       </>
                     )}
                   </div>
                 </div>
 
                 <div className="mt-auto pt-6 border-t border-slate-100 dark:border-slate-800">
-                  <p className="text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Selecciona la cantidad:</p>
+                  {!product.isUnavailable && <p className="text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Selecciona la cantidad:</p>}
                     <ProductActions product={product} />
                   <p className="text-xs text-center text-slate-400 dark:text-slate-500 mt-5">
                     Pagos y confirmación de fechas se coordinan directamente vía WhatsApp.

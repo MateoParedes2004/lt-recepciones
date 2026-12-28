@@ -59,11 +59,11 @@ export default function AddToCartButton({ product, popupFullWidth = false }: { p
       {/* BOTÓN ORIGINAL */}
       <button 
         onClick={() => setShowSelector(true)}
-        disabled={product.totalStock <= 0}
-        className="lt-beam [--lt-beam-color:#3b9dff] flex items-center justify-center text-sm font-bold text-white bg-linear-to-br from-[#0d4a8a] to-[#00294f] px-4 py-2 rounded-lg hover:brightness-110 transition-all duration-300 cursor-pointer shadow-sm w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
+        disabled={product.isUnavailable || product.totalStock <= 0}
+        className={`lt-beam [--lt-beam-color:#3b9dff] flex items-center justify-center text-sm font-bold text-white bg-linear-to-br from-[#0d4a8a] to-[#00294f] ${product.isUnavailable ? "px-2.5 whitespace-nowrap" : "px-4"} py-2 rounded-lg hover:brightness-110 transition-all duration-300 cursor-pointer shadow-sm w-full md:w-auto disabled:opacity-50 disabled:cursor-not-allowed`}
       >
-        <ShoppingCart className="w-4 h-4 mr-1.5" /> 
-        {product.totalStock <= 0 ? "Agotado" : "Agregar"}
+        {!product.isUnavailable && <ShoppingCart className="w-4 h-4 mr-1.5" />}
+        {product.isUnavailable ? "No disponible" : product.totalStock <= 0 ? "Agotado" : "Agregar"}
       </button>
 
       {/* TARJETITA FLOTANTE (Ahora más compacta: w-48) */}

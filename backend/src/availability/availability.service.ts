@@ -68,6 +68,8 @@ export interface ProductStock {
   id: number;
   name: string;
   totalStock: number;
+  /** Marcado "No disponible" en el panel: no se reserva ninguna unidad nueva. */
+  isUnavailable?: boolean;
 }
 
 // Con estas dos reglas se decide qué días ocupa un alquiler ACTIVO:
@@ -241,6 +243,9 @@ export class AvailabilityService {
    * Verifica que los productos pedidos entren en el inventario durante las
    * fechas del alquiler y, si no, explica exactamente por qué. Debe llamarse
    * dentro de una transacción que ya bloqueó esos productos (lockProducts).
+   *
+   * De un producto "No disponible" solo se aceptan las unidades que el alquiler
+   * ya tenía (`alreadyHeld`): así se le pueden corregir las fechas o reabrirlo.
    */
   async assertCanFit(
     db: Db,
@@ -249,6 +254,7 @@ export class AvailabilityService {
     eventDate: Date,
     returnDate: Date,
     excludeRentalId?: number,
+    alreadyHeld?: Map<number, number>,
   ): Promise<void> {
     const today = paraguayTodayIndex();
     const from = toDayIndex(eventDate);
@@ -266,6 +272,14 @@ export class AvailabilityService {
 
     for (const product of relevant) {
       const quantity = wanted.get(product.id)!;
+      if (
+        product.isUnavailable &&
+        quantity > (alreadyHeld?.get(product.id) ?? 0)
+      ) {
+        throw new BadRequestException(
+          `"${product.name}" está marcado como No disponible. Para alquilarlo, volvé a ponerlo disponible en Productos o cargá esas unidades como traídas de otra empresa.`,
+        );
+      }
       const { free, peak, peakDay } = availability.get(product.id)!;
       if (quantity <= free) continue;
 
@@ -343,6 +357,21 @@ export class AvailabilityService {
     });
   }
 
+  /** Unidades nuestras que ya ocupa un alquiler ACTIVO, por producto (un presupuesto no ocupa ninguna). */
+  private async heldUnits(rentalId?: number): Promise<Map<number, number>> {
+    const held = new Map<number, number>();
+    if (rentalId === undefined) return held;
+    const items = await this.prisma.rentalItem.findMany({
+      where: { rentalId, rental: { status: 'ACTIVO' } },
+      select: { productId: true, quantity: true, externalQuantity: true },
+    });
+    for (const i of items) {
+      const own = Math.max(0, i.quantity - (i.externalQuantity ?? 0));
+      held.set(i.productId, (held.get(i.productId) ?? 0) + own);
+    }
+    return held;
+  }
+
   /** Unidades libres de todos los productos activos durante [from, to] (para el carrito y el panel). */
   async availabilityForRange(
     from: number,
@@ -351,7 +380,7 @@ export class AvailabilityService {
   ) {
     const products = await this.prisma.product.findMany({
       where: { isArchived: false },
-      select: { id: true, name: true, totalStock: true },
+      select: { id: true, name: true, totalStock: true, isUnavailable: true },
     });
     const availability = await this.freeUnits(
       this.prisma,
@@ -360,11 +389,19 @@ export class AvailabilityService {
       to,
       excludeRentalId,
     );
-    return products.map((p) => ({
-      id: p.id,
-      stock: p.totalStock,
-      available: availability.get(p.id)!.free,
-    }));
+    const held = await this.heldUnits(excludeRentalId);
+    return products.map((p) => {
+      const { free } = availability.get(p.id)!;
+      return {
+        id: p.id,
+        stock: p.totalStock,
+        // Mismo criterio que assertCanFit: de uno "No disponible" solo quedan
+        // las unidades que el alquiler que se edita ya tenía.
+        available: p.isUnavailable
+          ? Math.min(free, held.get(p.id) ?? 0)
+          : free,
+      };
+    });
   }
 
   /** Valida y convierte un rango "desde/hasta" recibido por query string. */

@@ -91,7 +91,7 @@ function GlobalSearch({ rentals, products, onPick }: { rentals: Rental[]; produc
                   className="w-full flex items-center gap-3 px-4 py-2.5 text-left hover:bg-slate-50 focus:bg-slate-50 outline-none cursor-pointer">
                   <Package className="w-4.5 h-4.5 text-[#004080] shrink-0" strokeWidth={1.5} aria-hidden="true" />
                   <span className="flex-1 min-w-0 text-sm font-bold text-slate-900 truncate">{p.name}</span>
-                  <span className="text-xs text-slate-500 tabular-nums">{p.availableStock ?? p.totalStock} libres hoy</span>
+                  <span className="text-xs text-slate-500 tabular-nums">{p.isUnavailable ? "No disponible" : `${p.availableStock ?? p.totalStock} libres hoy`}</span>
                 </button>
               ))}
             </div>

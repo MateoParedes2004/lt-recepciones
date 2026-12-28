@@ -2,6 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import AddToCartButton from "../AddToCartButton";
 import ProductPlaceholder from "./ProductPlaceholder";
+import UnavailableOverlay from "./UnavailableOverlay";
 import { getImageUrl } from "../../lib/api";
 import { productPath } from "../../lib/site";
 import type { Product } from "../../types";
@@ -35,6 +36,7 @@ export default function ProductCard({ product, layout = "carousel" }: { product:
           ) : (
             <ProductPlaceholder size="card" />
           )}
+          {product.isUnavailable && <UnavailableOverlay />}
         </div>
 
         {/* Detalles */}

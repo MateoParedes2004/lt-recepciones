@@ -8,11 +8,10 @@ import type { Category } from "../../types";
 
 /** "Sillas, Mesas" → texto para la descripción cuando el rubro no tiene una cargada. */
 export function categoryIntro(category: Category): string {
-  const count = category.products?.length ?? 0;
+  const count = (category.products ?? []).filter((p) => !p.isUnavailable).length;
+  const options = count === 0 ? "Precio" : `Tenemos ${count === 1 ? "1 opción disponible" : `${count} opciones disponibles`}, con precio`;
   const lower = category.name.toLowerCase();
-  return `Alquilá ${lower} para casamientos, cumpleaños y eventos corporativos en Asunción y Gran Asunción. ${
-    count === 1 ? "Tenemos 1 opción disponible" : `Tenemos ${count} opciones disponibles`
-  }, con precio por unidad: armá tu cotización y enviala por WhatsApp.`;
+  return `Alquilá ${lower} para casamientos, cumpleaños y eventos corporativos en Asunción y Gran Asunción. ${options} por unidad: armá tu cotización y enviala por WhatsApp.`;
 }
 
 /** Descripción para Google: nombra los primeros productos para que el resultado diga qué hay. */

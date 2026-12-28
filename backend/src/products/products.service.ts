@@ -40,6 +40,7 @@ export class ProductsService {
         pricePerDay: data.pricePerDay,
         categoryId: data.categoryId,
         totalStock: data.totalStock ?? 0,
+        isUnavailable: data.isUnavailable ?? false,
       },
     });
   }
@@ -116,6 +117,7 @@ export class ProductsService {
       name: data.name,
       description: data.description,
       imageUrl: data.imageUrl,
+      isUnavailable: data.isUnavailable ?? undefined,
     };
 
     // OJO: no se puede chequear con "if (data.pricePerDay)" porque 0 es un

@@ -26,6 +26,8 @@ export interface Product {
   categoryId: number;
   category?: Category;
   isArchived?: boolean;
+  /** "No disponible" (ej. en reparación): se ve en el catálogo, pero no se puede pedir ni reservar. */
+  isUnavailable?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }

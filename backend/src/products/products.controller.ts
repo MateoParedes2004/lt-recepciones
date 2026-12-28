@@ -35,6 +35,7 @@ export class ProductsController {
       pricePerDay: body.pricePerDay,
       categoryId: body.categoryId,
       totalStock: body.totalStock ?? 0,
+      isUnavailable: body.isUnavailable,
       imageUrl: imageUrl, // Guardamos el link de internet en la Base de Datos
     };
 
@@ -85,6 +86,7 @@ export class ProductsController {
       pricePerDay: body.pricePerDay,
       categoryId: body.categoryId,
       totalStock: body.totalStock,
+      isUnavailable: body.isUnavailable,
     };
 
     // 👇 4. Si el usuario sube una FOTO NUEVA al editar, la subimos a la nube y reemplazamos el link

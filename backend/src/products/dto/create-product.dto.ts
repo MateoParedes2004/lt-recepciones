@@ -1,6 +1,7 @@
 import { Transform, Type } from 'class-transformer';
 import { trimString } from '../../common/trim';
 import {
+  IsBoolean,
   IsInt,
   IsNumber,
   IsOptional,
@@ -47,4 +48,13 @@ export class CreateProductDto {
   @Max(2147483647)
   @IsOptional()
   totalStock?: number;
+
+  // El formulario viaja como texto (lleva la foto): "true"/"false" se convierten
+  // a mano porque Boolean("false") da true.
+  @Transform(({ value }: { value: unknown }) =>
+    value === 'true' ? true : value === 'false' ? false : value,
+  )
+  @IsBoolean()
+  @IsOptional()
+  isUnavailable?: boolean;
 }

@@ -28,7 +28,8 @@ const isBuildPhase = () => process.env.NEXT_PHASE === "phase-production-build";
 async function getJson<T>(path: string): Promise<{ ok: true; data: T } | { ok: false; status: number }> {
   try {
     const res = await fetch(`${getApiUrl()}${path}`, {
-      next: { revalidate: REVALIDATE_SECONDS },
+      // La etiqueta permite descartar esta copia al guardar en el panel (ver refresh-catalog.ts).
+      next: { revalidate: REVALIDATE_SECONDS, tags: [path] },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!res.ok) return { ok: false, status: res.status };

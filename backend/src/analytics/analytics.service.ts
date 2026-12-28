@@ -1082,7 +1082,7 @@ export class AnalyticsService {
         },
       }),
       this.prisma.product.findMany({
-        select: { id: true, name: true, totalStock: true, isArchived: true },
+        select: { id: true, name: true, totalStock: true, isArchived: true, isUnavailable: true },
       }),
     ]);
 
@@ -1199,7 +1199,8 @@ export class AnalyticsService {
           unidades: v.unidades,
           ingresos: v.ingresos,
           ingresoPorUnidad: p.totalStock ? v.ingresos / p.totalStock : 0,
-          sugerencia: p.isArchived
+          // "No disponible": no se alquila porque no se ofrece, no porque sobre.
+          sugerencia: p.isArchived || p.isUnavailable
             ? null
             : suggestion(p.totalStock, ocupacionPct, picoPct, v.veces),
         };

@@ -2,13 +2,22 @@
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Plus, Edit, Trash2, Search, X, Image as ImageIcon, Filter, ChevronDown, Archive, RotateCcw, TriangleAlert } from "lucide-react";
+import { Plus, Edit, Trash2, Search, X, Image as ImageIcon, Filter, ChevronDown, Archive, RotateCcw, TriangleAlert, Ban } from "lucide-react";
 import { apiFetch, getImageUrl, readApiError } from "../../lib/api";
 import { onWholeNumber } from "../../lib/whole-number";
+import { refreshCatalog } from "../../lib/refresh-catalog";
+import { getToken } from "../../lib/session";
 import { useToast } from "./ToastProvider";
+import { dayOf, isoOfDay, paraguayTodayIdx, shortDate } from "../../lib/admin-metrics";
 import type { Product, Category } from "../../types";
 
 const formatPYG = (amount: number) => `Gs. ${amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
+
+const UnavailableBadge = () => (
+  <span title="Se ve en el catálogo, pero no se puede pedir ni reservar" className="inline-flex items-center gap-1 text-[11px] font-bold text-white bg-slate-700 px-2 py-0.5 rounded-full w-fit">
+    <Ban className="w-3 h-3" /> No disponible
+  </span>
+);
 
 // initialSearch: el buscador de arriba del panel abre la pestaña ya filtrada.
 export default function ProductsTab({ products, categories, fetchData, isLoadingData, initialSearch = "" }: { products: Product[], categories: Category[], fetchData: () => void, isLoadingData: boolean, initialSearch?: string }) {
@@ -22,10 +31,14 @@ export default function ProductsTab({ products, categories, fetchData, isLoading
   const [editingId, setEditingId] = useState<number | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string>("");
-  const [formData, setFormData] = useState({ name: "", description: "", price: "", categoryId: "", totalStock: "" });
+  const [formData, setFormData] = useState({ name: "", description: "", price: "", categoryId: "", totalStock: "", isUnavailable: false });
   // Stock con el que se abrió el formulario de edición: si no se toca, no se manda. El stock
   // también baja solo (roturas en la devolución) y mandar el número viejo lo pisaría.
   const [openedStock, setOpenedStock] = useState("");
+  // Alquileres vigentes que ya tienen el producto que se está por marcar "No disponible".
+  // Guarda de qué producto son: una respuesta que llega tarde no se muestra en otro. rows null = falló.
+  const [holders, setHolders] = useState<{ productId: number; rows: { rentalId: number; clientName: string; quantity: number; eventDate: string }[] | null } | null>(null);
+  const shownHolders = holders?.productId === editingId ? holders : null;
 
   // La vista previa de una foto nueva (handleImageChange) es un blob: URL que
   // el navegador guarda en memoria hasta que lo liberamos a mano — si no, cada
@@ -45,6 +58,16 @@ export default function ProductsTab({ products, categories, fetchData, isLoading
   const [isLoadingArchived, setIsLoadingArchived] = useState(false);
   const [archivedError, setArchivedError] = useState(false);
 
+  // El cambio ya quedó guardado: además se actualiza el sitio público en el momento.
+  // Si falla, el sitio se actualiza solo más tarde, y se avisa.
+  const updateSite = async (productId?: number) => {
+    const ok = await refreshCatalog(getToken(), productId).catch(() => false);
+    if (!ok) { toast.info("El cambio se guardó, pero el catálogo público puede tardar unos minutos en mostrarlo."); return; }
+    // Una visita deja lista la copia nueva, así el próximo cliente no espera.
+    // no-cors: desde la app del panel, /catalogos redirige al sitio público.
+    fetch("/catalogos", { mode: "no-cors" }).catch(() => {});
+  };
+
   const loadArchived = async () => {
     setIsLoadingArchived(true); setArchivedError(false);
     try {
@@ -62,7 +85,7 @@ export default function ProductsTab({ products, categories, fetchData, isLoading
   const handleRestore = async (p: Product) => {
     try {
       const res = await apiFetch(`/products/${p.id}/restore`, { method: "PATCH" });
-      if (res.ok) { toast.success(`"${p.name}" volvió al catálogo.`); fetchData(); loadArchived(); }
+      if (res.ok) { toast.success(`"${p.name}" volvió al catálogo.`); fetchData(); loadArchived(); void updateSite(p.id); }
       else toast.error(`No se pudo restaurar el producto: ${await readApiError(res)}`);
     } catch { toast.error("Error de conexión. Revisá tu internet e intentá de nuevo."); }
   };
@@ -82,6 +105,20 @@ export default function ProductsTab({ products, categories, fetchData, isLoading
     if (file) { setImageFile(file); setImagePreview(URL.createObjectURL(file)); } 
   };
 
+  // Marcarlo no cambia los alquileres ya confirmados: se muestran para que el dueño los resuelva.
+  const handleStatusChange = async (isUnavailable: boolean) => {
+    setFormData((prev) => ({ ...prev, isUnavailable }));
+    setHolders(null);
+    if (!isUnavailable || !editingId) return;
+    const productId = editingId;
+    try {
+      const today = paraguayTodayIdx();
+      const res = await apiFetch(`/rentals/availability/holders?productId=${productId}&from=${isoOfDay(today)}&to=${isoOfDay(today + 365)}`);
+      const rows = res.ok ? await res.json() : null;
+      setHolders({ productId, rows: rows && rows.filter((r: { quantity: number }) => r.quantity > 0) });
+    } catch { setHolders({ productId, rows: null }); }
+  };
+
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault(); setIsSaving(true);
     try {
@@ -90,10 +127,12 @@ export default function ProductsTab({ products, categories, fetchData, isLoading
       formDataToSend.append("pricePerDay", formData.price); formDataToSend.append("categoryId", formData.categoryId);
       if (!editingId || formData.totalStock !== openedStock) formDataToSend.append("totalStock", formData.totalStock);
       if (imageFile) formDataToSend.append("image", imageFile);
+      const wasUnavailable = products.find((p) => p.id === editingId)?.isUnavailable ?? false;
+      if (formData.isUnavailable !== wasUnavailable) formDataToSend.append("isUnavailable", String(formData.isUnavailable));
 
       const method = editingId ? "PUT" : "POST"; const endpoint = editingId ? `/products/${editingId}` : "/products";
       const res = await apiFetch(endpoint, { method, body: formDataToSend });
-      if (res.ok) { closeModal(); fetchData(); toast.success(editingId ? "Producto actualizado." : "Producto creado."); }
+      if (res.ok) { closeModal(); fetchData(); void updateSite(editingId ?? undefined); toast.success(editingId ? "Producto actualizado." : "Producto creado."); }
       else toast.error(`No se pudo guardar el producto: ${await readApiError(res)}`);
     } catch { toast.error("Error de conexión. Revisá tu internet e intentá de nuevo."); } finally { setIsSaving(false); }
   };
@@ -103,8 +142,9 @@ export default function ProductsTab({ products, categories, fetchData, isLoading
     // aparte desde los alquileres (ver AvailabilityService).
     const physicalTotal = product.totalStock || 0;
     setEditingId(product.id);
-    setFormData({ name: product.name, description: product.description ?? "", price: product.pricePerDay.toString(), categoryId: product.categoryId.toString(), totalStock: physicalTotal.toString() });
+    setFormData({ name: product.name, description: product.description ?? "", price: product.pricePerDay.toString(), categoryId: product.categoryId.toString(), totalStock: physicalTotal.toString(), isUnavailable: product.isUnavailable ?? false });
     setOpenedStock(physicalTotal.toString());
+    setHolders(null);
     setImagePreview(product.imageUrl ? getImageUrl(product.imageUrl) : ""); setImageFile(null); setIsModalOpen(true);
   };
 
@@ -116,6 +156,7 @@ export default function ProductsTab({ products, categories, fetchData, isLoading
       if (res.ok) {
         const result = await res.json().catch(() => null);
         fetchData();
+        void updateSite(id);
         if (showArchived) loadArchived();
         toast.success(result?.isArchived
           ? "Producto dado de baja: conserva su historial y podés restaurarlo desde \"Dados de baja\"."
@@ -125,7 +166,7 @@ export default function ProductsTab({ products, categories, fetchData, isLoading
     } catch { toast.error("Error de conexión. Revisá tu internet e intentá de nuevo."); }
   };
 
-  const closeModal = () => { setIsModalOpen(false); setEditingId(null); setImageFile(null); setImagePreview(""); setFormData({ name: "", description: "", price: "", categoryId: "", totalStock: "" }); };
+  const closeModal = () => { setIsModalOpen(false); setEditingId(null); setImageFile(null); setImagePreview(""); setFormData({ name: "", description: "", price: "", categoryId: "", totalStock: "", isUnavailable: false }); setHolders(null); };
 
   return (
     <div className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden relative z-0 animate-in fade-in slide-in-from-bottom-4 duration-500">
@@ -232,11 +273,12 @@ export default function ProductsTab({ products, categories, fetchData, isLoading
               <p className="font-semibold text-slate-900 leading-snug">{p.name}</p>
               <p className="text-sm font-bold text-[#004080]">{formatPYG(p.pricePerDay)}</p>
               <p className="text-xs text-slate-500">
-                <b className="text-slate-800">{p.totalStock}</b> en total · {p.availableStock ?? p.totalStock} libres hoy
+                <b className="text-slate-800">{p.totalStock}</b> en total{!p.isUnavailable && <> · {p.availableStock ?? p.totalStock} libres hoy</>}
                 {(p.rentedCount ?? 0) > 0 && <span className="text-amber-600"> · {p.rentedCount} afuera</span>}
               </p>
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="px-2 py-0.5 rounded-full text-[11px] bg-[#e8f0f8] text-[#004080] border border-[#004080]/15 font-medium">{p.category?.name || 'N/A'}</span>
+                {p.isUnavailable && <UnavailableBadge />}
                 {p.lowStock && (
                   <span className="inline-flex items-center gap-1 text-[11px] font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-full"><TriangleAlert className="w-3 h-3" /> Stock bajo</span>
                 )}
@@ -264,7 +306,8 @@ export default function ProductsTab({ products, categories, fetchData, isLoading
                 <td className="px-6 py-4">
                   <div className="flex flex-col">
                     <span className="font-bold text-lg text-slate-900">{p.totalStock} <span className="text-xs font-normal text-slate-500">en total</span></span>
-                    <span className="text-xs text-slate-500 font-medium">{p.availableStock ?? p.totalStock} libres hoy{(p.rentedCount ?? 0) > 0 && <span className="text-amber-600"> · {p.rentedCount} afuera</span>}</span>
+                    <span className="text-xs text-slate-500 font-medium">{!p.isUnavailable && <>{p.availableStock ?? p.totalStock} libres hoy</>}{(p.rentedCount ?? 0) > 0 && <span className="text-amber-600"> · {p.rentedCount} afuera</span>}</span>
+                    {p.isUnavailable && <UnavailableBadge />}
                     {p.lowStock && (
                       <span title="La demanda de las próximas semanas va a dejar pocas unidades libres" className="inline-flex items-center gap-1 mt-1 text-[11px] font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-full w-fit">
                         <TriangleAlert className="w-3 h-3" /> Stock bajo
@@ -313,6 +356,23 @@ export default function ProductsTab({ products, categories, fetchData, isLoading
                       ) : null;
                     })()}
                   </div>
+                </div>
+                <div>
+                  <label htmlFor="productStatus" className="block text-sm font-medium text-slate-700 mb-1">Estado</label>
+                  <select id="productStatus" value={formData.isUnavailable ? "no" : "si"} onChange={(e) => handleStatusChange(e.target.value === "no")} className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#004080] outline-none bg-white cursor-pointer text-slate-900">
+                    <option value="si">Disponible</option>
+                    <option value="no">No disponible</option>
+                  </select>
+                  {formData.isUnavailable && <p className="text-xs text-slate-500 mt-1">Sigue apareciendo en el catálogo con el cartel &quot;No disponible&quot;, pero nadie puede agregarlo al carrito ni reservarlo.</p>}
+                  {formData.isUnavailable && shownHolders?.rows === null && <p role="alert" className="text-xs font-medium text-red-600 mt-1">No se pudo comprobar si hay alquileres vigentes con este producto. Revisalo en Alquileres.</p>}
+                  {formData.isUnavailable && !!shownHolders?.rows?.length && (
+                    <div role="alert" className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      <p className="font-bold">Ya está reservado en {shownHolders.rows.length === 1 ? "1 alquiler vigente" : `${shownHolders.rows.length} alquileres vigentes`}, que no se modifican:</p>
+                      <ul className="mt-1 list-disc pl-4 max-h-28 overflow-y-auto">
+                        {shownHolders.rows.map((h, i) => <li key={`${h.rentalId}-${i}`}>{h.clientName}: {h.quantity} para el {shortDate(dayOf(h.eventDate))}</li>)}
+                      </ul>
+                    </div>
+                  )}
                 </div>
                 <div><label className="block text-sm font-medium text-slate-700 mb-1">Categoría</label><select required value={formData.categoryId} onChange={(e) => setFormData({...formData, categoryId: e.target.value})} className="w-full px-4 py-2 border border-slate-200 rounded-xl focus:ring-2 focus:ring-[#004080] outline-none bg-white cursor-pointer text-slate-900"><option value="" disabled>Seleccionar...</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
                 <div><label className="block text-sm font-medium text-slate-700 mb-1">Descripción</label><textarea required rows={2} value={formData.description} onChange={(e) => setFormData({...formData, description: e.target.value})} className="w-full px-4 py-2 border border-slate-200 rounded-xl outline-none resize-none text-slate-900" /></div>

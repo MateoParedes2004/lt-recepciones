@@ -42,6 +42,11 @@ model Product {
   // sigue existiendo para que el histórico se mantenga intacto.
   isArchived  Boolean  @default(false)
 
+  // "No disponible" (ej. en reparación): sigue a la vista en el catálogo, pero
+  // no se puede pedir ni reservar hasta volver a ponerlo disponible. El stock y
+  // los alquileres que ya lo tenían no se tocan.
+  isUnavailable Boolean @default(false)
+
   @@index([categoryId])
   @@index([isArchived])
 }

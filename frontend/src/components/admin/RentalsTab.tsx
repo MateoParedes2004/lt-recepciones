@@ -357,8 +357,8 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
   // Productos del selector: los del catálogo + los que ya tiene el alquiler que se edita
   // (aunque hayan sido dados de baja después, para no perderlos al editar).
   const productOptions = useMemo(() => {
-    const list: { id: number; name: string; pricePerDay: number; totalStock: number; archived: boolean; categoryName?: string }[] =
-      products.map((p) => ({ id: p.id, name: p.name, pricePerDay: p.pricePerDay, totalStock: p.totalStock, archived: false, categoryName: p.category?.name }));
+    const list: { id: number; name: string; pricePerDay: number; totalStock: number; archived: boolean; unavailable?: boolean; categoryName?: string }[] =
+      products.map((p) => ({ id: p.id, name: p.name, pricePerDay: p.pricePerDay, totalStock: p.totalStock, archived: false, unavailable: p.isUnavailable, categoryName: p.category?.name }));
     for (const item of editingRental?.items ?? []) {
       if (item.product && !list.some((p) => p.id === item.productId)) {
         list.push({ id: item.productId, name: item.product.name, pricePerDay: item.product.pricePerDay, totalStock: item.product.totalStock, archived: true, categoryName: item.product.category?.name });
@@ -684,9 +684,10 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
       if (availability && !isQuote) {
         for (const [productId, quantity] of requestedByProduct) {
           const free = availability[productId];
-          const name = productOptions.find((p) => p.id === productId)?.name ?? "el producto";
+          const option = productOptions.find((p) => p.id === productId);
+          const name = option?.name ?? "el producto";
           if (free !== undefined && quantity > free) {
-            toast.error(`No hay suficiente stock de "${name}" en esas fechas: pediste ${quantity} y solo hay ${free} libres.`);
+            toast.error(option?.unavailable ? `"${name}" está marcado como No disponible. Ponelo disponible en Productos o traé las unidades de otra empresa.` : `No hay suficiente stock de "${name}" en esas fechas: pediste ${quantity} y solo hay ${free} libres.`);
             return;
           }
         }
@@ -1358,7 +1359,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                         return {
                           id: p.id,
                           searchText: p.name,
-                          label: `${p.name}${p.archived ? " (dado de baja)" : ""}`,
+                          label: `${p.name}${p.archived ? " (dado de baja)" : p.unavailable ? " (no disponible)" : ""}`,
                           meta: `${formatPYG(p.pricePerDay)} · ${availability ? `Libres: ${optFree ?? 0}` : `Stock total: ${p.totalStock}`}`,
                           disabled: false,
                         };
@@ -1467,7 +1468,9 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
                             return (
                             <div className="mt-2">
                               <p role="alert" className="text-xs font-medium text-red-600">
-                                En esas fechas solo hay {free} libres y estás pidiendo {requested} de las nuestras.
+                                {productOptions.find((p) => p.id === productId)?.unavailable
+                                  ? "Este producto está marcado como No disponible: no se pueden reservar unidades nuestras."
+                                  : `En esas fechas solo hay ${free} libres y estás pidiendo ${requested} de las nuestras.`}
                               </p>
                               {!scheduleLocked && (
                                 <button type="button" onClick={() => coverWithExternal(index, requested - (free ?? 0))} className="mt-1.5 text-xs font-bold text-[#004080] bg-[#e8f0f8] hover:bg-[#d5e4f2] px-2.5 py-1.5 rounded-lg cursor-pointer">

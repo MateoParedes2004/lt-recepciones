@@ -239,3 +239,62 @@ describe('productHolders (quién tiene reservadas las unidades, para explicar un
     expect(where.rental.id).toEqual({ not: 42 });
   });
 });
+
+describe('producto "No disponible"', () => {
+  const silla = {
+    id: 1,
+    name: 'Silla Tiffany Blanca',
+    totalStock: 100,
+    isUnavailable: true,
+  };
+  const day = fromDayIndex(paraguayTodayIndex() + 5);
+  const build = (items: object[] = []) => {
+    const prisma = {
+      product: { findMany: jest.fn().mockResolvedValue([silla]) },
+      rentalItem: {
+        // Con `select.rental` pide la ocupación de otros alquileres (ninguna); sin él, las unidades del que se edita.
+        findMany: jest.fn(({ select }: { select: { rental?: unknown } }) =>
+          Promise.resolve(select.rental ? [] : items),
+        ),
+      },
+    };
+    return { prisma, service: new AvailabilityService(prisma as any) };
+  };
+  const fit = (wanted: number, held?: number) => {
+    const { prisma, service } = build();
+    return service.assertCanFit(
+      prisma as any,
+      new Map([[1, wanted]]),
+      [silla],
+      day,
+      day,
+      undefined,
+      held === undefined ? undefined : new Map([[1, held]]),
+    );
+  };
+
+  it('no se puede reservar aunque haya stock', async () => {
+    await expect(fit(1)).rejects.toThrow(/marcado como No disponible/);
+  });
+
+  it('sí se acepta si todas las unidades son de otra empresa (0 nuestras)', async () => {
+    await expect(fit(0)).resolves.toBeUndefined();
+  });
+
+  it('un alquiler que ya lo tenía conserva sus unidades, pero no suma', async () => {
+    await expect(fit(30, 30)).resolves.toBeUndefined();
+    await expect(fit(20, 30)).resolves.toBeUndefined();
+    await expect(fit(31, 30)).rejects.toThrow(/marcado como No disponible/);
+  });
+
+  it('figura con 0 libres para el carrito y solo con lo propio al editar', async () => {
+    const d = paraguayTodayIndex() + 5;
+    const nuevo = await build().service.availabilityForRange(d, d);
+    expect(nuevo).toEqual([{ id: 1, stock: 100, available: 0 }]);
+    const { service } = build([
+      { productId: 1, quantity: 40, externalQuantity: 10 },
+    ]);
+    const editar = await service.availabilityForRange(d, d, 7);
+    expect(editar[0].available).toBe(30);
+  });
+});

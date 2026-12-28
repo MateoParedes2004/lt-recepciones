@@ -89,14 +89,15 @@ export default function CartProvider({ children }: { children: React.ReactNode }
   // (precio, stock) de cuando se agregó. Si el admin cambió el precio, dio de
   // baja el producto o se agotó, el visitante seguiría viendo — y enviando por
   // WhatsApp — datos viejos. Una vez por carga de página, con el primer carrito
-  // no vacío, lo sincronizamos con el catálogo actual.
+  // no vacío, lo sincronizamos con el catálogo actual. Y de nuevo cada vez que
+  // se abre la cotización: la página pudo quedar abierta desde antes del cambio.
   const reconciledRef = useRef(false);
   // Rubro de cada producto (del catálogo actual): los productos que llegan desde
   // las páginas del catálogo no traen su rubro, y hace falta para saber cuáles
   // son manteles (llevan color).
   const [categoryNames, setCategoryNames] = useState<Map<number, string>>(new Map());
   useEffect(() => {
-    if (!isMounted || cart.length === 0 || reconciledRef.current) return;
+    if (!isMounted || cart.length === 0 || (reconciledRef.current && !isOpen)) return;
     reconciledRef.current = true;
 
     (async () => {
@@ -111,7 +112,8 @@ export default function CartProvider({ children }: { children: React.ReactNode }
         setCart((prev) => {
           const next = prev.flatMap((item) => {
             const current = byId.get(item.product.id);
-            // Ya no está en el catálogo (dado de baja/borrado) o se agotó.
+            // Ya no está en el catálogo (dado de baja/borrado) o se agotó. Uno marcado
+            // "No disponible" se queda, avisado en rojo: el cliente tiene que enterarse.
             if (!current || current.totalStock <= 0) return [];
             // ...item: se conserva el color que ya había elegido.
             return [{ ...item, product: current, quantity: Math.min(item.quantity, current.totalStock) }];
@@ -123,7 +125,7 @@ export default function CartProvider({ children }: { children: React.ReactNode }
         // Sin conexión con el catálogo: se conserva el carrito tal cual estaba.
       }
     })();
-  }, [isMounted, cart.length]);
+  }, [isMounted, cart.length, isOpen]);
 
   const today = new Date();
   const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
@@ -154,7 +156,8 @@ export default function CartProvider({ children }: { children: React.ReactNode }
   // Solo vale la respuesta que corresponde a las fechas actuales.
   const activeAvailability = datesValid && availability?.key === datesKey ? availability.map : null;
   const limitFor = (product: Product): number => (activeAvailability ? activeAvailability[product.id] ?? 0 : product.totalStock ?? Infinity);
-  const hasConflicts = activeAvailability !== null && cart.some((item) => item.quantity > limitFor(item.product));
+  const hasUnavailable = cart.some((item) => item.product.isUnavailable);
+  const hasConflicts = hasUnavailable || (activeAvailability !== null && cart.some((item) => item.quantity > limitFor(item.product)));
   const formatDate = (iso: string) => iso.split('-').reverse().join('/');
 
   const handleEventDateChange = (value: string) => {
@@ -175,6 +178,7 @@ export default function CartProvider({ children }: { children: React.ReactNode }
   }, [isOpen]);
 
   const addToCart = (product: Product, quantity: number = 1) => {
+    if (product.isUnavailable) return; // el botón ya está deshabilitado; por las dudas
     track("add_to_cart", product.id);
     setCart((prev) => {
       const exists = prev.find((item) => item.product.id === product.id);
@@ -373,7 +377,7 @@ export default function CartProvider({ children }: { children: React.ReactNode }
                                 <button onClick={() => updateQuantity(item.product.id, item.quantity - 1)} aria-label={`Una unidad menos de ${item.product.name}`} className="px-2 py-1 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"><Minus className="w-3 h-3" /></button>
                                 {/* 👇 Asegurado font-sans para la cantidad */}
                                 <span className="px-2 font-sans text-sm font-bold text-slate-700 dark:text-slate-300 w-8 text-center">{item.quantity}</span>
-                                <button onClick={() => updateQuantity(item.product.id, item.quantity + 1)} disabled={item.quantity >= limitFor(item.product)} aria-label={`Una unidad más de ${item.product.name}`} className="px-2 py-1 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"><Plus className="w-3 h-3" /></button>
+                                <button onClick={() => updateQuantity(item.product.id, item.quantity + 1)} disabled={item.product.isUnavailable || item.quantity >= limitFor(item.product)} aria-label={`Una unidad más de ${item.product.name}`} className="px-2 py-1 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"><Plus className="w-3 h-3" /></button>
                               </div>
                               <button onClick={() => removeFromCart(item.product.id)} aria-label={`Quitar ${item.product.name} de la cotización`} className="text-xs text-red-500 hover:text-red-700 font-medium underline cursor-pointer">Quitar</button>
                             </div>
@@ -390,7 +394,11 @@ export default function CartProvider({ children }: { children: React.ReactNode }
                                 />
                               </label>
                             )}
-                            {activeAvailability && item.quantity > limitFor(item.product) && (
+                            {item.product.isUnavailable ? (
+                              <p role="alert" className="text-xs font-sans font-medium text-red-600 mt-2">
+                                No disponible por el momento. Quitalo para poder enviar el pedido.
+                              </p>
+                            ) : activeAvailability && item.quantity > limitFor(item.product) && (
                               <p role="alert" className="text-xs font-sans font-medium text-red-600 mt-2">
                                 {limitFor(item.product) === 0
                                   ? "No hay unidades disponibles en esas fechas."
@@ -421,11 +429,13 @@ export default function CartProvider({ children }: { children: React.ReactNode }
                       </label>
                     </div>
                     <p aria-live="polite" className={`text-xs font-sans ${hasConflicts ? "text-red-600 font-medium" : datesValid && activeAvailability ? "text-emerald-600 font-medium" : "text-slate-400 dark:text-slate-500"}`}>
+                      {hasUnavailable ? "Quitá los productos no disponibles para poder enviar el pedido." : <>
                       {!eventDate && !returnDate && "Con las fechas te mostramos al instante qué hay disponible."}
                       {(eventDate || returnDate) && !datesValid && (eventDate && eventDate < todayStr ? "Elegí una fecha desde hoy." : "Completá las dos fechas para comprobar la disponibilidad.")}
                       {datesValid && availabilityError && !activeAvailability && "No pudimos comprobar la disponibilidad ahora; la confirmamos por WhatsApp."}
                       {datesValid && !availabilityError && !activeAvailability && "Comprobando disponibilidad…"}
                       {datesValid && activeAvailability && (hasConflicts ? "Ajustá las cantidades marcadas en rojo o cambiá las fechas para poder enviar el pedido." : "Todo está disponible para esas fechas.")}
+                      </>}
                     </p>
                   </div>
 

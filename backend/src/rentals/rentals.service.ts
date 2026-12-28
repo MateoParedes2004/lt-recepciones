@@ -574,7 +574,7 @@ export class RentalsService {
           // no cuenta como ocupación (excludeRentalId) para no chocar consigo
           // mismo. Un presupuesto no ocupa nada: se revisa al confirmarlo.
           if (!isQuote && (!sameDates || !sameQuantities)) {
-            await this.availability.assertCanFit(tx, wanted, products, eventDate, returnDate, id);
+            await this.availability.assertCanFit(tx, wanted, products, eventDate, returnDate, id, currentWanted);
           }
 
           update.eventDate = eventDate;
@@ -804,7 +804,9 @@ export class RentalsService {
             throw new BadRequestException(`El presupuesto incluye productos dados de baja: ${dropped.join(', ')}. Editalo para quitarlos antes de confirmar.`);
           }
         }
-        await this.availability.assertCanFit(tx, wanted, products, current.eventDate, current.returnDate, id);
+        // Con un producto "No disponible" pasa lo mismo: un presupuesto no se confirma, un alquiler viejo sí se reabre.
+        const held = current.status === 'PRESUPUESTO' ? undefined : wanted;
+        await this.availability.assertCanFit(tx, wanted, products, current.eventDate, current.returnDate, id, held);
         if (payment)
           assertPaymentFits(
             Number(current.totalPrice),

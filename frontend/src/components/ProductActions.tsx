@@ -19,7 +19,7 @@ export default function ProductActions({ product }: { product: Product }) {
   
   const { addToCart } = useCart(); 
 
-  const isOutOfStock = product.totalStock <= 0;
+  const isOutOfStock = product.isUnavailable || product.totalStock <= 0;
 
   // Función para mostrar el error temporalmente
   const showStockError = () => {
@@ -104,7 +104,7 @@ export default function ProductActions({ product }: { product: Product }) {
      return (
        <div className="mt-6">
          <button disabled className="w-full bg-slate-100 text-slate-400 border border-slate-200 rounded-2xl py-4 px-6 font-bold flex justify-center items-center cursor-not-allowed">
-           Agotado momentáneamente
+           {product.isUnavailable ? "No disponible por el momento" : "Agotado momentáneamente"}
          </button>
        </div>
      );
