@@ -374,10 +374,14 @@ describe('solve()', () => {
     expect(plan.cost).toBeCloseTo(oracleCost(p, routes), 6);
   });
 
-  it('es determinista: misma semilla, mismo plan', () => {
+  // Sin tope de tiempo: si corta el reloj, cada corrida hace una cantidad
+  // distinta de iteraciones y el plan puede cambiar con la misma semilla.
+  it('es determinista si corta por iteraciones: misma semilla, mismo plan', () => {
     const p = randomProblem(23, 25, 2, 0.4);
-    const a = solve({ ...p, options: { ...cheap, seed: 5 } });
-    const b = solve({ ...p, options: { ...cheap, seed: 5 } });
+    const options = { timeBudgetMs: Infinity, maxIterations: 150, seed: 5 };
+    const a = solve({ ...p, options });
+    const b = solve({ ...p, options });
+    expect(b.iterations).toBe(a.iterations);
     expect(b.routes.map((r) => r.stops.map((s) => s.id))).toEqual(
       a.routes.map((r) => r.stops.map((s) => s.id)),
     );
