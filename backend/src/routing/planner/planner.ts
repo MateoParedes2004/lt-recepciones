@@ -26,7 +26,9 @@ const now = (): number => performance.now();
  *  1. búsqueda heurística (construcción + mejora local + destruir/reconstruir);
  *  2. si el problema es chico, un solver exacto que confirma que es el óptimo
  *     (o lo mejora, si la heurística se quedó corta).
- * Es determinista: el mismo problema y la misma semilla dan el mismo plan.
+ * Con la misma semilla repite el plan solo si corta por iteraciones. Si corta por
+ * tiempo (lo normal en repartos grandes), el plan puede variar entre corridas:
+ * depende de cuántas combinaciones llegue a probar el servidor.
  */
 export function solve(problem: PlannerProblem): PlanResult {
   const startedAt = now();

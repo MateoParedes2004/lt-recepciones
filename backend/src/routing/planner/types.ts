@@ -39,7 +39,7 @@ export interface PlannerOptions {
    * si hay más de un camión, y 0 si hay uno.
    */
   makespanWeight?: number;
-  /** Semilla del azar: misma semilla, mismo plan (repetible y probable). */
+  /** Semilla del azar. Repite el mismo plan solo si la búsqueda no corta por tiempo (ver solve). */
   seed?: number;
   /** Tiempo máximo de búsqueda heurística. En un servidor lento conviene dejar margen. */
   timeBudgetMs?: number;
