@@ -39,9 +39,6 @@ function isClosedSale(intent: {
   );
 }
 
-// Meta de ingresos por mes que el dueño carga en Inicio (AppMeta).
-const MONTHLY_GOAL_KEY = 'monthly_goal';
-
 // Botones de WhatsApp que el sitio marca con data-wa (ver AnalyticsTracker).
 const WHATSAPP_BUTTONS = [
   'flotante',
@@ -1247,11 +1244,12 @@ export class AnalyticsService {
     };
   }
 
-  // 7. INICIO DEL PANEL: tasa de cierre de los últimos 30 días y meta del mes.
+  // 7. INICIO DEL PANEL: tasa de cierre de los últimos 30 días y meta del mes en curso.
   async getHomeSummary() {
     const now = new Date();
     const desde = new Date(now.getTime() - 30 * MS_PER_DAY);
     const desdeAnterior = new Date(now.getTime() - 60 * MS_PER_DAY);
+    const { year, month } = utcToParaguayDate(now);
     const [pedidos, meta] = await Promise.all([
       this.prisma.checkoutIntent.findMany({
         where: { createdAt: { gte: desdeAnterior } },
@@ -1261,37 +1259,21 @@ export class AnalyticsService {
           rental: { select: { status: true } },
         },
       }),
-      this.prisma.appMeta.findUnique({ where: { key: MONTHLY_GOAL_KEY } }),
+      this.prisma.monthlyGoal.findUnique({
+        where: { year_month: { year, month } },
+      }),
     ]);
     const resumen = (rows: typeof pedidos) => ({
       pedidos: rows.length,
       confirmados: rows.filter(isClosedSale).length,
     });
-    const goal = meta ? Number(meta.value) : NaN;
     return {
       cierre: {
         dias: 30,
         ...resumen(pedidos.filter((p) => p.createdAt >= desde)),
         anterior: resumen(pedidos.filter((p) => p.createdAt < desde)),
       },
-      metaMensual: Number.isFinite(goal) && goal > 0 ? goal : null,
+      metaMensual: meta?.amount ?? null,
     };
-  }
-
-  /** Meta de ingresos por mes (Gs.); null la borra. */
-  async setMonthlyGoal(amount: number | null) {
-    if (amount === null) {
-      await this.prisma.appMeta.deleteMany({
-        where: { key: MONTHLY_GOAL_KEY },
-      });
-      return { metaMensual: null };
-    }
-    const value = String(Math.round(amount));
-    await this.prisma.appMeta.upsert({
-      where: { key: MONTHLY_GOAL_KEY },
-      update: { value },
-      create: { key: MONTHLY_GOAL_KEY, value },
-    });
-    return { metaMensual: Number(value) };
   }
 }

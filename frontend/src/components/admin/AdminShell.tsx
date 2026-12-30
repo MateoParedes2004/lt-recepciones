@@ -5,13 +5,13 @@ import Image from "next/image";
 import { Great_Vibes } from "next/font/google";
 import {
   House, ClipboardList, CalendarDays, Truck, Receipt, Package, Tags, Camera, MapPin, BarChart3, LogOut, Menu, X,
-  Users, UserRound, Plus, FileText, Contact,
+  Users, UserRound, Plus, FileText, Contact, Target,
 } from "lucide-react";
 import { ROLE_LABEL, type SessionUser } from "../../lib/session";
 
 export type Section =
   | "home" | "rentals" | "quotes" | "calendar" | "routes" | "invoices" | "customers"
-  | "products" | "categories" | "gallery" | "cities" | "statistics"
+  | "products" | "categories" | "gallery" | "cities" | "statistics" | "goals"
   | "users" | "account";
 
 interface NavItem { id: Section; label: string; icon: React.ElementType }
@@ -40,7 +40,10 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
   },
   {
     title: "Análisis",
-    items: [{ id: "statistics", label: "Estadísticas", icon: BarChart3 }],
+    items: [
+      { id: "statistics", label: "Estadísticas", icon: BarChart3 },
+      { id: "goals", label: "Metas", icon: Target },
+    ],
   },
   {
     title: "Cuenta",

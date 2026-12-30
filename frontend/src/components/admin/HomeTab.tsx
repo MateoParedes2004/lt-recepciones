@@ -1,17 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { TrendingUp, CalendarDays, MessageCircle, CircleCheck, ArrowRight, Loader2, Pencil, ClipboardList, Wallet, Banknote } from "lucide-react";
-import { apiFetch, readApiError } from "../../lib/api";
+import { TrendingUp, CalendarDays, MessageCircle, CircleCheck, ArrowRight, Loader2, ClipboardList, Wallet, Banknote } from "lucide-react";
+import { apiFetch } from "../../lib/api";
 import {
-  MONTHS, bestMonthOfYear, cumulativeByDay, daysInMonth, formatGs, formatGsShort, futureBooked,
-  incomeVsLastMonth, isoOfDay, itemsSummary, oldestPending, mondayOf, monthIncome, occupancyByDay, paraguayTodayIdx, prevMonth, shortDate,
+  MONTHS, bestMonthOfYear, cumulativeByDay, daysInMonth, formatGs, formatGsShort, futureBooked, goalProgress,
+  incomeVsLastMonth, isoOfDay, itemsSummary, oldestPending, mondayOf, monthIncome, monthTitle, occupancyByDay, paraguayTodayIdx, prevMonth, shortDate,
   stopsForDay, timeAgo, topUsedInMonth, unitsOutByDay, ymOfDay, type AgendaStop, type PanelAlert,
 } from "../../lib/admin-metrics";
 import type { CheckoutIntent, DispatchPlan, PlanStop, Product, Rental } from "../../types";
 import { collectedInMonth, receivables } from "../../lib/payments";
 import { AlertRow } from "./AdminHeader";
-import { useToast } from "./ToastProvider";
+import KpiCard from "./KpiCard";
 
 interface HomeSummary {
   cierre: { dias: number; pedidos: number; confirmados: number; anterior: { pedidos: number; confirmados: number } };
@@ -20,23 +20,6 @@ interface HomeSummary {
 
 const CARD = "bg-white border border-slate-200 rounded-[20px] p-5 sm:p-6";
 const H2 = "text-lg font-bold text-slate-900";
-
-function KpiCard({ label, value, note, icon: Icon, highlight = false }: {
-  label: string; value: string; note: React.ReactNode; icon: React.ElementType; highlight?: boolean;
-}) {
-  return (
-    <div className={`rounded-[20px] p-5 flex flex-col gap-2.5 border ${highlight ? "bg-[#e8f0f8] border-[#c9dbee]" : "bg-white border-slate-200"}`}>
-      <div className="flex items-center justify-between gap-2">
-        <span className={`text-[13px] font-bold ${highlight ? "text-[#004080]" : "text-slate-600"}`}>{label}</span>
-        <span className={`w-9 h-9 rounded-[10px] inline-flex items-center justify-center ${highlight ? "bg-[#004080] text-white" : "bg-[#e8f0f8] text-[#004080]"}`}>
-          <Icon className="w-4.5 h-4.5" strokeWidth={1.5} aria-hidden="true" />
-        </span>
-      </div>
-      <span className="text-[26px] leading-tight font-black text-slate-900 tabular-nums">{value}</span>
-      <span className="text-xs text-slate-600">{note}</span>
-    </div>
-  );
-}
 
 function Delta({ pct, suffix = "%" }: { pct: number | null; suffix?: string }) {
   if (pct === null || !Number.isFinite(pct)) return null;
@@ -87,7 +70,7 @@ const WEEK_HEAD = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
 const GRID_DAYS = 35;
 
 export default function HomeTab({
-  rentals, products, pendingOrders, alerts, isLoadingData, now, onOpenAlert, onOpenRoutes, ownerView,
+  rentals, products, pendingOrders, alerts, isLoadingData, now, onOpenAlert, onOpenRoutes, onOpenGoals, ownerView,
 }: {
   rentals: Rental[];
   products: Product[];
@@ -98,13 +81,13 @@ export default function HomeTab({
   now: number;
   onOpenAlert: (a: PanelAlert) => void;
   onOpenRoutes: (dateIso: string) => void;
+  onOpenGoals: () => void;
   /**
    * true = dueño (todo). false = Vendedor: sin ingresos, metas, tasa de cierre
    * ni rutas (el servidor tampoco se los da); sí la agenda, la ocupación y lo pendiente.
    */
   ownerView: boolean;
 }) {
-  const toast = useToast();
   // Sin useMemo a mano: el React Compiler del proyecto ya memoriza estos cálculos.
   const today = paraguayTodayIdx(now);
   const { year, month } = ymOfDay(today);
@@ -114,9 +97,6 @@ export default function HomeTab({
   const [plans, setPlans] = useState<Record<string, DispatchPlan | null>>({});
   const [agendaDay, setAgendaDay] = useState<"hoy" | "manana">("hoy");
   const [occProduct, setOccProduct] = useState<number | null>(null);
-  const [editingGoal, setEditingGoal] = useState(false);
-  const [goalDraft, setGoalDraft] = useState("");
-  const [savingGoal, setSavingGoal] = useState(false);
 
   useEffect(() => {
     // El Vendedor no tiene acceso a estos datos (ingresos y rutas): ni se piden.
@@ -159,33 +139,13 @@ export default function HomeTab({
   const planStops = new Map<string, PlanStop>();
   for (const r of plan?.routes ?? []) for (const s of r.stops) planStops.set(`${s.kind}-${s.rentalId}`, s);
 
-  // ---- Meta del mes ----
+  // ---- Meta del mes (se carga en Metas) ----
   const goal = summary?.metaMensual ?? null;
-  const goalPct = goal ? (income.current / goal) * 100 : 0;
+  const progress = goalProgress(income.current, goal ?? 0);
   const pm = prevMonth(year, month);
   const lastMonthTotal = monthIncome(rentals, pm.year, pm.month);
   const best = bestMonthOfYear(rentals, year);
   const daysLeft = daysInMonth(year, month) - ymOfDay(today).date;
-
-  const saveGoal = async (monto: number | null) => {
-    setSavingGoal(true);
-    try {
-      const res = await apiFetch("/analytics/meta", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ monto }),
-      });
-      if (!res.ok) throw new Error(await readApiError(res, "No se pudo guardar la meta."));
-      const data = await res.json();
-      setSummary((s) => (s ? { ...s, metaMensual: data.metaMensual } : s));
-      setEditingGoal(false);
-      toast.success(monto === null ? "Meta borrada." : "Meta del mes guardada.");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "No se pudo guardar la meta.");
-    } finally {
-      setSavingGoal(false);
-    }
-  };
 
   // ---- Ocupación ----
   const gridStart = mondayOf(today);
@@ -333,66 +293,33 @@ export default function HomeTab({
         <section aria-labelledby="meta-t" className={`${CARD} flex-[1_1_18rem] min-w-0 flex flex-col gap-2`}>
           <div className="flex items-center justify-between gap-2">
             <h2 id="meta-t" className={H2}>Meta de {MONTHS[month - 1]}</h2>
-            {goal !== null && !editingGoal && (
-              <button type="button" onClick={() => { setGoalDraft(String(goal)); setEditingGoal(true); }}
-                className="inline-flex items-center gap-1.5 min-h-11 text-[13px] font-bold text-[#004080] cursor-pointer">
-                <Pencil className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" /> Cambiar
+            {goal !== null && (
+              <button type="button" onClick={onOpenGoals} className="inline-flex items-center gap-1.5 min-h-11 text-sm font-bold text-[#004080] hover:text-[#00294f] cursor-pointer">
+                Ver metas <ArrowRight className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
               </button>
             )}
           </div>
-          {editingGoal || (goal === null && summary !== null) ? (
-            <form
-              className="flex flex-col gap-3 py-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const monto = Number(goalDraft.replace(/\D/g, ""));
-                if (!monto) { toast.error("Escribí un monto mayor a cero."); return; }
-                saveGoal(monto);
-              }}
-            >
-              <p className="text-sm text-slate-600">
-                {goal === null ? "Definí cuánto querés facturar por mes y seguí el avance desde acá." : "Nueva meta mensual:"}
-              </p>
-              <label className="flex items-center gap-2 min-h-11 px-3.5 border border-slate-200 rounded-xl focus-within:ring-2 focus-within:ring-[#004080]/25">
-                <span className="text-sm font-bold text-slate-500">Gs.</span>
-                <span className="sr-only">Meta mensual en guaraníes</span>
-                <input
-                  inputMode="numeric"
-                  autoFocus={editingGoal}
-                  value={goalDraft ? Number(goalDraft.replace(/\D/g, "") || 0).toLocaleString("es-PY") : ""}
-                  onChange={(e) => setGoalDraft(e.target.value.replace(/\D/g, "").slice(0, 12))}
-                  placeholder="25.000.000"
-                  className="flex-1 min-w-0 outline-none text-base font-bold text-slate-900 tabular-nums"
-                />
-              </label>
-              <div className="flex flex-wrap gap-2">
-                <button type="submit" disabled={savingGoal} className="min-h-11 px-4 rounded-xl bg-[#004080] text-white text-sm font-bold hover:bg-[#00294f] disabled:opacity-60 cursor-pointer">
-                  {savingGoal ? "Guardando…" : "Guardar meta"}
-                </button>
-                {editingGoal && (
-                  <button type="button" onClick={() => setEditingGoal(false)} className="min-h-11 px-4 rounded-xl text-sm font-bold text-slate-600 hover:bg-slate-100 cursor-pointer">Cancelar</button>
-                )}
-                {editingGoal && goal !== null && (
-                  <button type="button" disabled={savingGoal} onClick={() => saveGoal(null)} className="min-h-11 px-4 rounded-xl text-sm font-bold text-[#b42318] hover:bg-red-50 cursor-pointer">Quitar meta</button>
-                )}
-              </div>
-            </form>
-          ) : goal !== null ? (
+          {goal !== null ? (
             <>
-              <Gauge pct={goalPct} />
+              <Gauge pct={progress.pct} />
               <p className="-mt-2 text-center text-xs text-slate-600">de {formatGs(goal)}</p>
               <p className="text-center text-sm text-slate-700">
-                {income.current >= goal
+                {progress.reached
                   ? <><b className="text-[#0f7a4d]">¡Meta cumplida!</b> {formatGs(income.current - goal)} por encima.</>
-                  : <>Faltan <b>{formatGs(goal - income.current)}</b>{daysLeft > 0 ? ` en ${daysLeft} ${daysLeft === 1 ? "día" : "días"}` : ""}.</>}
+                  : <>Faltan <b>{formatGs(progress.missing)}</b>{daysLeft > 0 ? ` en ${daysLeft} ${daysLeft === 1 ? "día" : "días"}` : ""}.</>}
               </p>
             </>
+          ) : summary ? (
+            <div className="flex flex-col items-start gap-3 py-2">
+              <p className="text-sm text-slate-600">{monthTitle(month)} todavía no tiene meta. Definí cuánto querés facturar cada mes y seguí el avance desde acá.</p>
+              <button type="button" onClick={onOpenGoals} className="min-h-11 px-4 rounded-xl bg-[#004080] text-white text-sm font-bold hover:bg-[#00294f] cursor-pointer">Definir metas</button>
+            </div>
           ) : (
             <p className="py-6 text-center text-sm text-slate-500">{summaryError ? "No se pudo cargar la meta." : "Cargando…"}</p>
           )}
           <div className="grid grid-cols-2 gap-2 mt-auto pt-2">
             <div className="bg-[#f4f7fb] rounded-xl px-3 py-2.5">
-              <p className="text-xs text-slate-500">{MONTHS[pm.month - 1][0].toUpperCase() + MONTHS[pm.month - 1].slice(1)}</p>
+              <p className="text-xs text-slate-500">{monthTitle(pm.month)}</p>
               <p className="text-[15px] font-black text-slate-900 tabular-nums">{formatGsShort(lastMonthTotal)}</p>
             </div>
             <div className="bg-[#f4f7fb] rounded-xl px-3 py-2.5">
@@ -483,7 +410,7 @@ export default function HomeTab({
         <section aria-labelledby="top-t" className={`${CARD} flex-[1_1_18rem] min-w-0 flex flex-col gap-3.5`}>
           <div>
             <h2 id="top-t" className={H2}>Lo que más se alquila</h2>
-            <p className="text-xs text-slate-500 mt-1">{MONTHS[month - 1][0].toUpperCase() + MONTHS[month - 1].slice(1)} · % de su capacidad (unidades × días)</p>
+            <p className="text-xs text-slate-500 mt-1">{monthTitle(month)} · % de su capacidad (unidades × días)</p>
           </div>
           {top.length === 0 ? (
             <p className="py-6 text-center text-sm text-slate-500">Todavía no hay alquileres este mes.</p>

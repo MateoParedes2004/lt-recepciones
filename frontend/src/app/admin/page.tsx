@@ -21,6 +21,7 @@ import GalleryTab from "../../components/admin/GalleryTab";
 import CitiesTab from "../../components/admin/CitiesTab";
 import InvoicesTab from "../../components/admin/InvoicesTab";
 import CustomersTab from "../../components/admin/CustomersTab";
+import GoalsTab from "../../components/admin/GoalsTab";
 import { apiFetch } from "../../lib/api";
 import { buildAlerts, paraguayTodayIdx, type PanelAlert } from "../../lib/admin-metrics";
 import type { Product, Category, Rental, GalleryImage, City, CheckoutIntent, ShippingSettings } from "../../types";
@@ -47,6 +48,7 @@ const SUBTITLES: Record<Exclude<Section, "home">, string> = {
   gallery: "Fotos de eventos que se muestran en el sitio",
   cities: "Ciudades, costos de envío y fórmula por km",
   statistics: "Cómo rinde el negocio y de dónde salen los clientes",
+  goals: "Cuánto querés facturar cada mes y cuánto falta",
   users: "Quién puede entrar al panel y qué puede hacer",
   account: "Tus datos y tu contraseña",
 };
@@ -55,7 +57,7 @@ const SUBTITLES: Record<Exclude<Section, "home">, string> = {
 // página o volver con el botón "atrás" del navegador no lleva siempre a Inicio.
 const SLUGS: Record<Section, string> = {
   home: "inicio", rentals: "alquileres", quotes: "presupuestos", calendar: "calendario", routes: "rutas", invoices: "facturacion", customers: "clientes",
-  products: "productos", categories: "categorias", gallery: "galeria", cities: "zonas", statistics: "estadisticas",
+  products: "productos", categories: "categorias", gallery: "galeria", cities: "zonas", statistics: "estadisticas", goals: "metas",
   users: "usuarios", account: "mi-cuenta",
 };
 /** La sección de la dirección, si este usuario la puede ver (si no, Inicio). */
@@ -68,6 +70,8 @@ const sectionFromUrl = (user: SessionUser): Section => {
 
 /** Secciones con buscador propio (en el celular no se repite el general arriba). */
 const SECTIONS_WITH_SEARCH: ReadonlySet<Section> = new Set(["rentals", "quotes", "calendar", "products", "invoices", "cities", "customers"]);
+
+const UNSAVED_GOALS = "Hay metas sin guardar. ¿Salir igual?";
 
 /** Pedido de abrir una pestaña con algo ya aplicado; `nonce` fuerza a volver a montarla. */
 interface OpenRequest { nonce: number; search?: string; newForm?: boolean; date?: string }
@@ -94,6 +98,8 @@ export default function AdminDashboard() {
     // Solo al abrir el panel.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Metas escritas y sin guardar: se avisa antes de salir de la pestaña.
+  const [unsavedGoals, setUnsavedGoals] = useState(false);
   // "Ahora" de los avisos: se renueva con cada recarga de datos.
   const [now, setNow] = useState(() => Date.now());
 
@@ -158,13 +164,21 @@ export default function AdminDashboard() {
 
   // "Atrás"/"adelante" del navegador entre secciones.
   useEffect(() => {
-    const onPop = () => setSection(sectionFromUrl(user));
+    const onPop = () => {
+      if (unsavedGoals && !window.confirm(UNSAVED_GOALS)) {
+        // El navegador ya cambió la dirección: se vuelve a poner la de Metas.
+        window.history.pushState(null, "", `?seccion=${SLUGS.goals}`);
+        return;
+      }
+      setSection(sectionFromUrl(user));
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [user]);
+  }, [user, unsavedGoals]);
 
   const navigate = (next: Section, request: Omit<OpenRequest, "nonce"> = {}) => {
     if (!canSee(user, next)) return;
+    if (unsavedGoals && next !== section && !window.confirm(UNSAVED_GOALS)) return;
     setOpenRequest((r) => ({ nonce: r.nonce + 1, ...request }));
     if (next !== section) {
       window.history.pushState(null, "", `?seccion=${SLUGS[next]}`);
@@ -173,7 +187,11 @@ export default function AdminDashboard() {
     setSection(next);
   };
 
-  const handleLogout = () => { clearSession(); router.push(loginPath()); };
+  const handleLogout = () => {
+    if (unsavedGoals && !window.confirm(UNSAVED_GOALS)) return;
+    clearSession();
+    router.push(loginPath());
+  };
 
   const today = paraguayTodayIdx(now);
   // Solo los avisos que llevan a una sección que este usuario puede abrir.
@@ -243,6 +261,7 @@ export default function AdminDashboard() {
           now={now}
           onOpenAlert={openAlert}
           onOpenRoutes={(date) => navigate("routes", { date })}
+          onOpenGoals={() => navigate("goals")}
           ownerView={owner}
         />
       )}
@@ -264,6 +283,7 @@ export default function AdminDashboard() {
       {section === "gallery" && owner && <GalleryTab gallery={gallery} fetchData={fetchData} isLoadingData={isLoadingData} />}
       {section === "cities" && owner && <CitiesTab cities={cities} shippingSettings={shippingSettings} fetchData={fetchData} isLoadingData={isLoadingData} />}
       {section === "statistics" && owner && <StatisticsTab />}
+      {section === "goals" && owner && <GoalsTab rentals={rentals} isLoadingData={isLoadingData} now={now} onUnsavedChange={setUnsavedGoals} />}
       {section === "users" && owner && <UsersTab />}
       {section === "account" && <AccountTab onLogout={handleLogout} />}
     </AdminShell>

@@ -16,6 +16,7 @@ import { UsersModule } from './users/users.module';
 import { CustomersModule } from './customers/customers.module';
 import { CalendarModule } from './calendar/calendar.module';
 import { QuotesModule } from './quotes/quotes.module';
+import { GoalsModule } from './goals/goals.module';
 import { AppController } from './app.controller';
 
 @Module({
@@ -38,6 +39,7 @@ import { AppController } from './app.controller';
     CustomersModule,
     CalendarModule,
     QuotesModule,
+    GoalsModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
