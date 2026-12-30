@@ -342,6 +342,8 @@ export interface CheckoutIntent {
   cityId?: number | null;
   eventDate?: string | null;
   returnDate?: string | null;
+  /** WhatsApp que escribió en el carrito: "595981123456", o "+549…" si es de otro país. */
+  clientPhone?: string | null;
   createdAt: string;
   items: CheckoutIntentItem[];
 }

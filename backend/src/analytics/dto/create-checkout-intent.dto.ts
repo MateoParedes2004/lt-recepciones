@@ -76,4 +76,13 @@ export class CreateCheckoutIntentDto {
     message: 'returnDate debe tener formato AAAA-MM-DD',
   })
   returnDate?: string;
+
+  // WhatsApp del cliente, como lo deja orderPhone en frontend/src/lib/site.ts:
+  // "595981123456", o con "+" si es de otro país (opcional: versiones viejas
+  // del sitio no lo mandan).
+  @IsOptional()
+  @Matches(/^(595\d{8,9}|\+[1-9]\d{7,14})$/, {
+    message: 'clientPhone debe ser un teléfono con código de país',
+  })
+  clientPhone?: string;
 }

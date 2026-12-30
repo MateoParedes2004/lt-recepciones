@@ -8,6 +8,8 @@ import CitySelector from "./CitySelector";
 import { getApiUrl, getImageUrl } from "../lib/api";
 import { firstTimeThisSession, track } from "../lib/track";
 import { MAX_COLOR_LENGTH, acceptsColor, describeWithColor } from "../lib/manteles";
+import { orderPhone } from "../lib/site";
+import { reportClientError } from "../lib/error-reporting";
 import type { CartItem, Product } from "../types";
 
 // 👇 Importamos la fuente corporativa
@@ -42,6 +44,10 @@ export default function CartProvider({ children }: { children: React.ReactNode }
   const [shippingCost, setShippingCost] = useState<number>(0);
   const [shippingIsFree, setShippingIsFree] = useState(false);
   const [cityError, setCityError] = useState(false);
+  // WhatsApp del cliente: el sitio no puede saber desde qué número escribe, así
+  // que se lo pide para poder contactarlo aunque se pierda la conversación.
+  const [phone, setPhone] = useState("");
+  const [phoneError, setPhoneError] = useState(false);
 
   // Fechas opcionales que elige el cliente. Con ellas se consulta cuánto hay
   // libre en ESE período (el stock se reserva por fecha: que hoy haya sillas
@@ -235,10 +241,11 @@ export default function CartProvider({ children }: { children: React.ReactNode }
 
   const sendToWhatsApp = () => {
     if (hasConflicts) return; // el botón ya está deshabilitado; por las dudas
-    if (shippingCost === 0 && selectedCityName === "No seleccionada") {
-        setCityError(true);
-        return;
-    }
+    const cityMissing = shippingCost === 0 && selectedCityName === "No seleccionada";
+    const clientPhone = orderPhone(phone);
+    setCityError(cityMissing);
+    setPhoneError(clientPhone === null);
+    if (cityMissing || clientPhone === null) return;
 
     let message = `¡Hola *LT Recepciones*! ✨\nMe gustaría solicitar un presupuesto para el siguiente equipamiento:\n\n*🛒 DETALLE DEL PEDIDO:*\n┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈\n`;
     
@@ -263,24 +270,37 @@ export default function CartProvider({ children }: { children: React.ReactNode }
     // checkout público no crea un Rental (eso lo carga el admin a mano tras
     // la conversación de WhatsApp), así que esto es lo único que conecta
     // "visitó el sitio" con "llegó a intentar comprar". No debe demorar ni
-    // bloquear la apertura de WhatsApp: se dispara y se ignora.
-    fetch(`${getApiUrl()}/analytics/checkout-intent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        totalAmount: totalAmount,
-        itemCount: cart.reduce((acc, item) => acc + item.quantity, 0),
-        cityName: selectedCityName,
-        ...(selectedCityId !== null ? { cityId: selectedCityId } : {}),
-        // Qué productos pidió: así el panel sabe cuáles son los más pedidos.
-        items: cart.map((item) => {
-          const color = colorOf(item);
-          return { productId: item.product.id, quantity: item.quantity, ...(color ? { color } : {}) };
-        }),
-        ...(datesValid ? { eventDate, returnDate } : {}),
+    // bloquear la apertura de WhatsApp: no se espera, y si falla se avisa a Sentry.
+    const order = {
+      totalAmount: totalAmount,
+      itemCount: cart.reduce((acc, item) => acc + item.quantity, 0),
+      cityName: selectedCityName,
+      ...(selectedCityId !== null ? { cityId: selectedCityId } : {}),
+      // Qué productos pidió: así el panel sabe cuáles son los más pedidos.
+      items: cart.map((item) => {
+        const color = colorOf(item);
+        return { productId: item.product.id, quantity: item.quantity, ...(color ? { color } : {}) };
       }),
-      keepalive: true,
-    }).catch(() => {});
+      ...(datesValid ? { eventDate, returnDate } : {}),
+    };
+    const send = (body: object) =>
+      fetch(`${getApiUrl()}/analytics/checkout-intent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        keepalive: true,
+      });
+    const registerOrder = async () => {
+      let res = await send({ ...order, clientPhone });
+      if (res.status === 400) {
+        // El sitio se publica unos minutos antes que el servidor, y el servidor
+        // anterior rechaza el teléfono: mejor un pedido sin teléfono que perderlo.
+        reportClientError(new Error("El servidor rechazó el pedido con teléfono: se reintenta sin él"), "carrito");
+        res = await send(order);
+      }
+      if (!res.ok) throw new Error(`El pedido no quedó guardado en el panel (HTTP ${res.status})`);
+    };
+    registerOrder().catch((error) => reportClientError(error, "carrito"));
 
     window.open(`https://api.whatsapp.com/send?phone=${WHATSAPP_NUMBER}&text=${encodedMessage}`, "_blank");
   };
@@ -445,6 +465,27 @@ export default function CartProvider({ children }: { children: React.ReactNode }
                       Elegí la ciudad de entrega para poder enviar tu pedido.
                     </p>
                   )}
+
+                  <div className="flex flex-col gap-2">
+                    <label htmlFor="cart-phone" className={`${playfair.className} text-sm font-medium text-slate-800 dark:text-slate-200`}>Tu número de WhatsApp</label>
+                    <input
+                      id="cart-phone"
+                      type="tel"
+                      autoComplete="tel"
+                      maxLength={25}
+                      value={phone}
+                      onChange={(e) => { setPhone(e.target.value); setPhoneError(false); }}
+                      placeholder="Ej. 0981 123 456"
+                      aria-invalid={phoneError}
+                      aria-describedby="cart-phone-help"
+                      className={`w-full px-4 py-3 border rounded-xl bg-white dark:bg-slate-900 font-sans text-base md:text-sm text-slate-800 dark:text-slate-100 focus:ring-2 focus:ring-blue-900 focus:outline-none ${phoneError ? "border-red-500" : "border-slate-200 dark:border-slate-700"}`}
+                    />
+                    <p id="cart-phone-help" role={phoneError ? "alert" : undefined} className={`text-xs font-sans ${phoneError ? "font-medium text-red-600" : "text-slate-500 dark:text-slate-400"}`}>
+                      {phoneError
+                        ? "Escribí tu número completo, por ejemplo 0981 123 456. Si es de otro país, empezá con + y el código."
+                        : "Lo usamos solo para responderte por este pedido."}
+                    </p>
+                  </div>
 
                   <div className="flex flex-col gap-2 text-sm text-slate-600 dark:text-slate-400 mt-2 border-t border-slate-200 dark:border-slate-800 pt-4">
                     <div className="flex justify-between items-center">

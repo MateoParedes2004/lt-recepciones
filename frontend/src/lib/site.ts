@@ -129,6 +129,26 @@ export function toWhatsappNumber(raw: string | null | undefined): string | null 
   return null;
 }
 
+/**
+ * Teléfono que escribe el cliente en el carrito → como se guarda. Más exigente
+ * que toWhatsappNumber: un celular de Paraguay tiene que estar completo. También
+ * acepta un número de otro país si trae el "+". null si no se puede usar.
+ */
+export function orderPhone(raw: string | null | undefined): string | null {
+  const text = (raw ?? "").trim();
+  const digits = text.replace(/\D/g, "");
+  if (text.startsWith("+") && !digits.startsWith("595")) return /^[1-9]\d{7,14}$/.test(digits) ? `+${digits}` : null;
+  const key = toWhatsappNumber(text);
+  return key?.startsWith("5959") && key.length !== 12 ? null : key;
+}
+
+/** Teléfono guardado, como se lee en Paraguay: "595981123456" → "0981 123 456". Uno de otro país queda igual. */
+export function displayPhone(phone: string): string {
+  const mobile = /^595(9\d{2})(\d{3})(\d{3})$/.exec(phone);
+  if (mobile) return `0${mobile[1]} ${mobile[2]} ${mobile[3]}`;
+  return phone.startsWith("595") ? `0${phone.slice(3)}` : phone;
+}
+
 /** Link de WhatsApp para escribirle a un cliente (no al negocio), con el mensaje ya escrito. */
 export function whatsappLinkTo(phone: string, text: string): string {
   return `https://api.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(text)}`;

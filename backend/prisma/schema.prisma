@@ -355,6 +355,10 @@ model CheckoutIntent {
   // medianoche UTC como Rental.eventDate/returnDate).
   eventDate   DateTime?
   returnDate  DateTime?
+  // WhatsApp que el cliente escribió en el carrito ("595981123456", o con "+"
+  // si es de otro país): WhatsApp no le informa al sitio desde qué número se
+  // escribe. null en los pedidos anteriores a que se pidiera.
+  clientPhone String?
   // PENDIENTE (recién llegado) | CONFIRMADO (se cargó el alquiler real,
   // ver rentalId) | DESCARTADO (el admin lo marcó como que no prosperó).
   status      String   @default("PENDIENTE")

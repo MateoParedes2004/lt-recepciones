@@ -63,6 +63,26 @@ describe('EmailService', () => {
     expect(logError).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['595981123456', '<a href="https://wa.me/595981123456">+595981123456</a>'],
+    ['+5491155551234', '<a href="https://wa.me/5491155551234">'],
+    [null, 'WhatsApp del cliente:</strong> Sin especificar'],
+  ])(
+    'el aviso de pedido nuevo trae el WhatsApp del cliente (%s)',
+    async (clientPhone, expected) => {
+      await new EmailService().notifyNewOrder({
+        totalAmount: 75_000,
+        cityName: 'Lambaré',
+        eventDate: null,
+        returnDate: null,
+        clientPhone,
+        items: [{ productName: 'Silla', quantity: 15 }],
+      });
+      const mail = (send.mock.calls as [[{ html: string }]])[0][0];
+      expect(mail.html).toContain(expected);
+    },
+  );
+
   it('sin configurar no manda nada', async () => {
     delete process.env.RESEND_API_KEY;
     await new EmailService().notifyQuoteAccepted(quote);
