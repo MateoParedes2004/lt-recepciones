@@ -259,6 +259,7 @@ export class AnalyticsService {
         cityId: dto.cityId,
         eventDate,
         returnDate,
+        clientPhone: dto.clientPhone,
         items: { create: orderItems },
       },
       select: { id: true },
@@ -271,6 +272,7 @@ export class AnalyticsService {
       cityName: dto.cityName ?? null,
       eventDate: eventDate ?? null,
       returnDate: returnDate ?? null,
+      clientPhone: dto.clientPhone ?? null,
       items: orderItems,
     });
 

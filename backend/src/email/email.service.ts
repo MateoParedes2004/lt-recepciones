@@ -7,6 +7,8 @@ export interface NewOrderEmailData {
   cityName: string | null;
   eventDate: Date | null;
   returnDate: Date | null;
+  /** Con código de país: "595981123456", o con "+" si es de otro país. */
+  clientPhone: string | null;
   items: { productName: string; quantity: number; color?: string | null }[];
 }
 
@@ -90,6 +92,10 @@ export class EmailService {
     const cityLine = order.cityName
       ? escapeHtml(order.cityName)
       : 'Sin especificar';
+    const phoneDigits = order.clientPhone?.replace(/\D/g, '');
+    const phoneLine = phoneDigits
+      ? `<a href="https://wa.me/${phoneDigits}">+${phoneDigits}</a>`
+      : 'Sin especificar';
 
     await this.send(
       `Nuevo pedido por WhatsApp: ${formatPYG(order.totalAmount)}`,
@@ -98,6 +104,7 @@ export class EmailService {
           <p><strong>Total estimado:</strong> ${formatPYG(order.totalAmount)}</p>
           <p><strong>Fechas:</strong> ${dateLine}</p>
           <p><strong>Ciudad:</strong> ${cityLine}</p>
+          <p><strong>WhatsApp del cliente:</strong> ${phoneLine}</p>
           <p><strong>Productos:</strong></p>
           <ul>${itemsHtml}</ul>
           <p>Respondé al cliente por WhatsApp como siempre. Cuando cierren el trato, confirmalo desde el panel en Alquileres, en el cartel "Pedidos nuevos por WhatsApp" (ya va a estar precargado con estos datos).</p>

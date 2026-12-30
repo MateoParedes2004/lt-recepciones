@@ -1,8 +1,9 @@
 "use client";
 
-import { Clock3, PackageCheck, PackageX, MapPin, CalendarDays } from "lucide-react";
+import { Clock3, PackageCheck, PackageX, MapPin, CalendarDays, MessageCircle } from "lucide-react";
 import type { CheckoutIntent } from "../../types";
 import { describeWithColor } from "../../lib/manteles";
+import { displayPhone, whatsappLinkTo } from "../../lib/site";
 
 const formatPYG = (amount: number) => `Gs. ${amount.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
 // Fecha de calendario pura (medianoche UTC), mismo criterio que el resto del panel.
@@ -16,6 +17,9 @@ function relativeTime(iso: string): string {
   if (hours < 24) return `hace ${hours} h`;
   return `hace ${Math.floor(hours / 24)} d`;
 }
+
+const contactMessage = (intent: CheckoutIntent) =>
+  `¡Hola! Te escribimos de LT Recepciones por el pedido que armaste en nuestra página${intent.eventDate ? ` para el ${formatFecha(intent.eventDate)}` : ""}.`;
 
 /**
  * Pedidos que llegaron por WhatsApp (el cliente armó el carrito y apretó
@@ -64,6 +68,19 @@ export default function PendingOrdersPanel({
                   </span>
                 )}
                 <span className="font-bold text-[#004080]">{formatPYG(intent.totalAmount)}</span>
+                {intent.clientPhone ? (
+                  <a
+                    href={whatsappLinkTo(intent.clientPhone.replace(/\D/g, ""), contactMessage(intent))}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Escribirle por WhatsApp"
+                    className="flex items-center gap-1 font-bold text-emerald-700 hover:underline"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" /> {displayPhone(intent.clientPhone)}
+                  </a>
+                ) : (
+                  <span className="text-slate-400">Sin teléfono</span>
+                )}
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
