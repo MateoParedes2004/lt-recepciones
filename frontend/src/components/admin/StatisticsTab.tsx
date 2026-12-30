@@ -5,7 +5,8 @@ import {
   Users, Calendar, Loader2, Send, ArrowRight, MapPin, Tags, Eye, ShoppingCart, Search, SearchX, CalendarDays,
   Globe, MessageCircle,
 } from "lucide-react";
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area, Cell, usePlotArea } from "recharts";
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area, BarStack, usePlotArea } from "recharts";
+import { type PendingIncome, pendingIncomeNote } from "../../lib/admin-metrics";
 import { apiFetch } from "../../lib/api";
 
 const formatPYG = (amount: number) => `Gs. ${Math.round(amount).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
@@ -146,6 +147,8 @@ function VisitasChart({ data, mode, isLoading }: { data: ChartPoint[]; mode: "me
 interface ChartPoint {
   name: string;
   ingresos: number;
+  /** Total de lo confirmado, haya ingresado o no (opcional: un backend sin actualizar no lo manda). */
+  confirmado?: number;
   pedidos: number;
   visitas: number;
   visitasAnterior: number;
@@ -164,6 +167,8 @@ interface CiudadStat { ciudad: string; alquileres: number; ingresos: number }
 
 interface Kpis {
   totalIngresos: number;
+  // Lo confirmado que todavía no se pagó completo o no se devolvió (opcional: un backend sin actualizar no lo manda).
+  porIngresar?: PendingIncome;
   ticketPromedio: number;
   totalAlquileres: number;
   totalVisitas: number;
@@ -203,7 +208,7 @@ interface ProductoRendimiento {
 interface Negocio {
   kpisAnteriores?: KpisAnteriores;
   clientes?: { total: number; repiten: number; pct: number };
-  ingresosMensuales?: { anio: number; actual: number[]; anterior: number[] };
+  ingresosMensuales?: { anio: number; actual: number[]; porIngresar?: number[]; anterior: number[] };
   rendimientoProductos?: ProductoRendimiento[];
   diasSemana?: number[];
   anticipacion?: { label: string; pct: number; count: number }[];
@@ -449,14 +454,12 @@ export default function StatisticsTab() {
 
   // Ingresos por mes del año (barras): el año elegido contra el anterior.
   const mensuales = negocio.ingresosMensuales;
-  const [curY, curM] = currentMonthStr.split("-").map(Number);
   const datosMensuales = mensuales
     ? MESES_CORTOS.map((name, i) => ({
         name,
         actual: mensuales.actual[i],
         anterior: mensuales.anterior[i],
-        // Meses que todavía no terminaron: lo que hay es lo ya reservado.
-        futuro: mensuales.anio > curY || (mensuales.anio === curY && i + 1 >= curM),
+        porIngresar: mensuales.porIngresar?.[i] ?? 0,
       }))
     : [];
 
@@ -466,7 +469,7 @@ export default function StatisticsTab() {
   const dispositivosTotal = (trafico?.dispositivos ?? []).reduce((a, f) => a + f.cantidad, 0);
   const maxDia = Math.max(1, ...(negocio.diasSemana ?? [0]));
   const maxAnt = Math.max(1, ...(negocio.anticipacion ?? []).map((a) => a.pct));
-  const maxZona = Math.max(1, ...demandaPorCiudad.map((c) => c.ingresos));
+  const maxZona = Math.max(1, ...demandaPorCiudad.map((c) => c.alquileres));
   const maxCat = Math.max(1, ...ingresosPorCategoria.map((c) => c.ingresos));
   const visitas = kpis?.totalVisitas ?? 0;
 
@@ -514,9 +517,10 @@ export default function StatisticsTab() {
 
       {/* INDICADORES */}
       <section aria-label="Indicadores principales" aria-busy={isLoading} className={`grid grid-cols-[repeat(auto-fit,minmax(min(100%,12.5rem),1fr))] gap-4 transition-opacity ${busy}`}>
-        <KpiCard label="Ingresos" value={formatPYG(kpis?.totalIngresos ?? 0)} delta={<DeltaChip current={kpis?.totalIngresos ?? 0} previous={prev?.totalIngresos} enCurso={enCurso} />} spark={spark((p) => p.ingresos)} />
+        <KpiCard label="Ingresos" value={formatPYG(kpis?.totalIngresos ?? 0)} delta={<DeltaChip current={kpis?.totalIngresos ?? 0} previous={prev?.totalIngresos} enCurso={enCurso} />} spark={spark((p) => p.ingresos)} note="Devueltos y pagados completo" />
+        {kpis?.porIngresar && <KpiCard label="Por ingresar" value={formatPYG(kpis.porIngresar.total)} delta={null} note={pendingIncomeNote(kpis.porIngresar)} />}
         <KpiCard label="Alquileres confirmados" value={String(kpis?.totalAlquileres ?? 0)} delta={<DeltaChip current={kpis?.totalAlquileres ?? 0} previous={prev?.totalAlquileres} enCurso={enCurso} />} spark={spark((p) => p.pedidos)} />
-        <KpiCard label="Ticket promedio" value={formatPYG(kpis?.ticketPromedio ?? 0)} delta={<DeltaChip current={kpis?.ticketPromedio ?? 0} previous={prev?.ticketPromedio} enCurso={enCurso} />} spark={spark((p) => (p.pedidos ? p.ingresos / p.pedidos : 0))} />
+        <KpiCard label="Ticket promedio" value={formatPYG(kpis?.ticketPromedio ?? 0)} delta={<DeltaChip current={kpis?.ticketPromedio ?? 0} previous={prev?.ticketPromedio} enCurso={enCurso} />} spark={spark((p) => (p.pedidos ? (p.confirmado ?? p.ingresos) / p.pedidos : 0))} />
         <KpiCard label="Visitantes del sitio" value={String(visitas)} delta={<DeltaChip current={visitas} previous={prev?.totalVisitas ?? kpis?.totalVisitasAnterior} enCurso={enCurso} />} spark={spark((p) => p.visitas)} />
         {(kpis?.alquileresConTerceros ?? 0) > 0 && (
           <KpiCard
@@ -524,9 +528,9 @@ export default function StatisticsTab() {
             value={formatPYG(kpis?.gastosTerceros ?? 0)}
             delta={null}
             note={[
-              `Ingresos menos este gasto: ${formatPYG(kpis?.gananciaNeta ?? kpis?.totalIngresos ?? 0)}`,
+              `Ganancia de lo ya ingresado: ${formatPYG(kpis?.gananciaNeta ?? kpis?.totalIngresos ?? 0)}`,
               `${kpis?.unidadesTerceros ?? 0} ${kpis?.unidadesTerceros === 1 ? "unidad alquilada" : "unidades alquiladas"} a terceros en ${kpis?.alquileresConTerceros} ${kpis?.alquileresConTerceros === 1 ? "alquiler" : "alquileres"}`,
-              (kpis?.terceroSinCosto ?? 0) > 0 ? `Faltan cargar ${kpis?.terceroSinCosto} ${kpis?.terceroSinCosto === 1 ? "costo" : "costos"}: la ganancia real es menor` : "",
+              (kpis?.terceroSinCosto ?? 0) > 0 ? `Faltan cargar ${kpis?.terceroSinCosto} ${kpis?.terceroSinCosto === 1 ? "costo" : "costos"}: el gasto real es mayor` : "",
             ].filter(Boolean).join(" · ")}
           />
         )}
@@ -537,7 +541,7 @@ export default function StatisticsTab() {
             delta={null}
             note={[
               (kpis?.roturasTop ?? []).map((r) => `${r.cantidad} ${r.nombre}`).join(", "),
-              (kpis?.cobroRoturas ?? 0) > 0 ? `Cobro por roturas: ${formatPYG(kpis?.cobroRoturas ?? 0)} (incluido en Ingresos)` : "No se le cobró al cliente",
+              (kpis?.cobroRoturas ?? 0) > 0 ? `Cobro por roturas: ${formatPYG(kpis?.cobroRoturas ?? 0)} (sumado al total del alquiler)` : "No se le cobró al cliente",
             ].filter(Boolean).join(" · ")}
           />
         )}
@@ -556,7 +560,7 @@ export default function StatisticsTab() {
             <h2 id="mes-t" className={`${H2} flex-[1_1_14rem]`}>Ingresos por mes · {mensuales?.anio ?? selY}</h2>
             <span className="inline-flex items-center gap-1.5 text-xs text-slate-700"><span className="w-3 h-3 rounded-[3px] bg-[#004080]" />{mensuales?.anio ?? selY}</span>
             <span className="inline-flex items-center gap-1.5 text-xs text-slate-700"><span className="w-3 h-3 rounded-[3px] bg-[#cbd5e1]" />{(mensuales?.anio ?? selY) - 1}</span>
-            <span className="inline-flex items-center gap-1.5 text-xs text-slate-700"><span className="w-3 h-3 rounded-[3px] bg-[#7aa7d9]" />En curso / reservado</span>
+            <span className="inline-flex items-center gap-1.5 text-xs text-slate-700"><span className="w-3 h-3 rounded-[3px] bg-[#7aa7d9]" />Por ingresar</span>
           </div>
           <div className={`h-72 w-full transition-opacity ${busy}`}>
             {datosMensuales.length > 0 ? (
@@ -568,12 +572,13 @@ export default function StatisticsTab() {
                   <Tooltip
                     cursor={{ fill: "#f4f7fb" }}
                     contentStyle={{ borderRadius: 12, border: "1px solid #e2e8f0", boxShadow: "0 4px 12px rgb(15 23 42 / 0.08)" }}
-                    formatter={(value, key) => [formatPYG(Number(value) || 0), key === "actual" ? String(mensuales?.anio) : String((mensuales?.anio ?? 0) - 1)]}
+                    formatter={(value, key) => [formatPYG(Number(value) || 0), key === "anterior" ? String((mensuales?.anio ?? 0) - 1) : key === "actual" ? `Ingresos ${mensuales?.anio}` : "Por ingresar"]}
                   />
                   <Bar dataKey="anterior" fill="#cbd5e1" radius={[4, 4, 0, 0]} maxBarSize={18} />
-                  <Bar dataKey="actual" radius={[4, 4, 0, 0]} maxBarSize={18}>
-                    {datosMensuales.map((d) => <Cell key={d.name} fill={d.futuro ? "#7aa7d9" : "#004080"} />)}
-                  </Bar>
+                  <BarStack radius={[4, 4, 0, 0]}>
+                    <Bar dataKey="actual" fill="#004080" maxBarSize={18} />
+                    <Bar dataKey="porIngresar" fill="#7aa7d9" maxBarSize={18} />
+                  </BarStack>
                 </BarChart>
               </ResponsiveContainer>
             ) : (
@@ -725,7 +730,7 @@ export default function StatisticsTab() {
                     <span className="font-bold text-slate-900 truncate">{c.ciudad}</span>
                     <span className="text-slate-700 shrink-0">{c.alquileres} alq. · <b>{formatCorto(c.ingresos)}</b></span>
                   </div>
-                  <div className="h-2 rounded bg-slate-100 overflow-hidden"><div className="h-full rounded bg-[#004080]" style={{ width: `${Math.max(2, (c.ingresos / maxZona) * 100)}%` }} /></div>
+                  <div className="h-2 rounded bg-slate-100 overflow-hidden"><div className="h-full rounded bg-[#004080]" style={{ width: `${Math.max(2, (c.alquileres / maxZona) * 100)}%` }} /></div>
                 </li>
               ))}
             </ol>

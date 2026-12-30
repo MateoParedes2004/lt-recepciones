@@ -22,8 +22,8 @@ export function customerPhoneKey(
 }
 
 /**
- * Un alquiler está terminado (y su cliente pasa a Clientes) cuando se
- * confirmó, se devolvió y se pagó completo. DEVUELTO implica que fue
+ * Un alquiler está terminado (su cliente pasa a Clientes y recién ahí cuenta
+ * como ingreso) cuando se confirmó, se devolvió y se pagó completo. DEVUELTO implica que fue
  * confirmado: un presupuesto o un anulado nunca llegan a ese estado.
  */
 export function isFinishedRental(
