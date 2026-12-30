@@ -100,6 +100,20 @@ export function incomeVsLastMonth(rentals: Rental[], today: number) {
   };
 }
 
+/**
+ * Avance de una meta. El % se redondea hacia abajo: 99,9 % no puede leerse como
+ * 100 % si todavía falta. Pasa de 100 si se superó. Sin meta (0) es 0 %.
+ */
+export function goalProgress(income: number, goal: number) {
+  const pct = goal > 0 ? Math.floor((income * 100) / goal) : 0;
+  return {
+    pct,
+    missingPct: Math.max(0, 100 - pct),
+    missing: Math.max(0, goal - income),
+    reached: goal > 0 && income >= goal,
+  };
+}
+
 /** Alquileres confirmados con evento desde mañana en adelante. */
 export function futureBooked(rentals: Rental[], today: number): { total: number; count: number } {
   let total = 0;
@@ -471,3 +485,6 @@ export function formatGsShort(amount: number): string {
 }
 
 export const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+/** Mes (1-12) para empezar una frase o un título: "Enero". */
+export const monthTitle = (month: number) => MONTHS[month - 1][0].toUpperCase() + MONTHS[month - 1].slice(1);
