@@ -13,7 +13,7 @@ import type { Product, Rental, City, RentalPhase, PaymentMethod, CheckoutIntent,
 import { quoteShipping } from "../../lib/shipping";
 import { MAX_COLOR_LENGTH, acceptsColor, describeWithColor } from "../../lib/manteles";
 import { extractLink, formatKm, isSafeLink, mapsDirectionsUrl, mapsPointUrl } from "../../lib/maps";
-import { BUSINESS, absoluteUrl, toWhatsappNumber, whatsappLinkTo } from "../../lib/site";
+import { BUSINESS, absoluteUrl, displayPhone, toWhatsappNumber, whatsappLinkTo } from "../../lib/site";
 import RentalsCalendar from "./RentalsCalendar";
 import ProductCombobox, { type ComboboxOption } from "./ProductCombobox";
 import PendingOrdersPanel from "./PendingOrdersPanel";
@@ -419,8 +419,8 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
     setIsRentalModalOpen(true);
   };
   // "Convertir en alquiler" de un pedido por WhatsApp: precarga el formulario
-  // con lo que el cliente pidió en el carrito. El nombre y el teléfono quedan
-  // vacíos a propósito (eso recién se sabe en la conversación de WhatsApp).
+  // con lo que el cliente pidió en el carrito, incluido su teléfono si lo dejó.
+  // El nombre queda vacío a propósito (recién se sabe en la conversación de WhatsApp).
   const openPrefilledRental = (intent: CheckoutIntent) => {
     setEditingId(null);
     setConvertingIntentId(intent.id);
@@ -440,7 +440,7 @@ export default function RentalsTab({ rentals: allRentals, products, cities, ship
     }
     setRentalForm({
       clientName: "",
-      clientPhone: "",
+      clientPhone: intent.clientPhone ? displayPhone(intent.clientPhone) : "",
       cityId: matchedCity ? String(matchedCity.id) : "",
       shippingPrice: matchedCity ? matchedCity.price : "",
       deposit: "",
