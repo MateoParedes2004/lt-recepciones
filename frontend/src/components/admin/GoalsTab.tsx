@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Calendar, Loader2, RefreshCw, Target, TrendingUp, Trophy, Wallet } from "lucide-react";
+import { Calendar, Hourglass, Loader2, RefreshCw, Target, TrendingUp, Trophy, Wallet } from "lucide-react";
 import { apiFetch, readApiError } from "../../lib/api";
 import {
-  MONTHS, bestMonthOfYear, dayOf, formatGs, formatGsShort, goalProgress, monthIncome, monthTitle, paraguayTodayIdx, ymOfDay,
+  MONTHS, bestMonthOfYear, dayOf, formatGs, formatGsShort, goalProgress, monthIncome, monthTitle, paraguayTodayIdx, pendingIncome,
+  pendingIncomeNote, ymOfDay,
 } from "../../lib/admin-metrics";
 import type { Rental } from "../../types";
 import KpiCard from "./KpiCard";
@@ -24,10 +25,12 @@ const MAX_DIGITS = 9;
 // Mismas columnas para los títulos y para cada mes (en pantallas anchas).
 const COLUMNS = "xl:grid-cols-[8.5rem_12rem_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)]";
 
-/** Cómo va un mes: compara lo facturado con la meta según si ya terminó o no. */
-function monthStatus(goal: number | null, reached: boolean, when: number): { label: string; cls: string } {
+/** Cómo va un mes: compara lo ingresado con la meta según si ya terminó o no. */
+function monthStatus(goal: number | null, reached: boolean, when: number, incomeWithPending: number): { label: string; cls: string } {
   if (goal === null) return { label: "Sin meta", cls: "bg-slate-100 text-slate-600" };
   if (reached) return { label: "Cumplida", cls: "bg-[#e7f6ee] text-[#0f7a4d]" };
+  // Terminó el mes, pero con lo que falta cobrar o devolver todavía llega a la meta.
+  if (when < 0 && incomeWithPending >= goal) return { label: "Por ingresar", cls: "bg-[#fef3c7] text-[#92400e]" };
   if (when < 0) return { label: "No alcanzada", cls: "bg-[#fdecea] text-[#b42318]" };
   if (when === 0) return { label: "En curso", cls: "bg-[#004080] text-white" };
   return { label: "Por venir", cls: "bg-[#e8f0f8] text-[#004080]" };
@@ -35,7 +38,8 @@ function monthStatus(goal: number | null, reached: boolean, when: number): { lab
 
 /**
  * Meta de ingresos de cada mes del año y su avance. Los ingresos se calculan
- * igual que en Inicio: alquileres confirmados según la fecha del evento.
+ * igual que en Inicio: alquileres devueltos y pagados completo, según la fecha
+ * del evento. Lo confirmado que todavía no llegó a eso se muestra aparte.
  */
 export default function GoalsTab({ rentals, isLoadingData, now, onUnsavedChange }: {
   rentals: Rental[];
@@ -124,13 +128,19 @@ export default function GoalsTab({ rentals, isLoadingData, now, onUnsavedChange 
     const income = monthIncome(rentals, year, i + 1);
     // Negativo: el mes ya terminó. Cero: es el mes en curso. Positivo: está por venir.
     const when = (year - currentYear) * 12 + (i + 1 - currentMonth);
-    return { name, goal, income, when, previous: monthIncome(rentals, year - 1, i + 1), progress: goalProgress(income, goal ?? 0) };
+    return {
+      name, goal, income, when,
+      pending: pendingIncome(rentals, year, i + 1).total,
+      previous: monthIncome(rentals, year - 1, i + 1),
+      progress: goalProgress(income, goal ?? 0),
+    };
   });
 
   // El avance del año compara solo los meses con meta: los demás no tienen contra qué medirse.
   const withGoal = months.filter((m) => m.goal !== null);
   const yearGoal = withGoal.reduce((acc, m) => acc + (m.goal ?? 0), 0);
   const yearIncome = months.reduce((acc, m) => acc + m.income, 0);
+  const yearPending = pendingIncome(rentals, year);
   const yearProgress = goalProgress(withGoal.reduce((acc, m) => acc + m.income, 0), yearGoal);
   const reachedCount = withGoal.filter((m) => m.progress.reached).length;
   const best = bestMonthOfYear(rentals, year);
@@ -150,7 +160,7 @@ export default function GoalsTab({ rentals, isLoadingData, now, onUnsavedChange 
 
   return (
     <div className="flex flex-col gap-5 sm:gap-6">
-      <section aria-label={`Resumen de ${year}`} className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <section aria-label={`Resumen de ${year}`} className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <KpiCard
           highlight
           icon={Target}
@@ -162,8 +172,16 @@ export default function GoalsTab({ rentals, isLoadingData, now, onUnsavedChange 
           icon={Wallet}
           label={`Ingresos de ${year}`}
           value={formatGs(yearIncome)}
-          note={year < currentYear ? "Según la fecha del evento" : "Incluye lo ya reservado para los meses que faltan"}
+          note="Alquileres devueltos y pagados completo"
         />
+        <KpiCard
+          icon={Hourglass}
+          label={`Por ingresar de ${year}`}
+          value={formatGs(yearPending.total)}
+          note={pendingIncomeNote(yearPending)}
+        />
+      </section>
+      <section aria-label={`Avance de ${year}`} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <KpiCard
           icon={TrendingUp}
           label="Avance del año"
@@ -201,8 +219,8 @@ export default function GoalsTab({ rentals, isLoadingData, now, onUnsavedChange 
             <span>Mes</span><span>Meta</span><span>Ingresos</span><span>Avance</span><span>Falta</span>
           </div>
           <ul>
-            {months.map(({ name, goal, income, when, previous, progress }, i) => {
-              const status = monthStatus(goal, progress.reached, when);
+            {months.map(({ name, goal, income, pending, when, previous, progress }, i) => {
+              const status = monthStatus(goal, progress.reached, when, income + pending);
               return (
                 <li key={name} className={`grid grid-cols-2 ${COLUMNS} items-center gap-x-5 gap-y-3 py-4 xl:py-3 border-b border-slate-100 last:border-b-0`}>
                   <div className="flex xl:flex-col items-center xl:items-start gap-x-2.5 gap-y-1 col-span-2 xl:col-span-1">
@@ -225,8 +243,9 @@ export default function GoalsTab({ rentals, isLoadingData, now, onUnsavedChange 
                     />
                   </label>
                   <div className="min-w-0">
-                    <p className="xl:sr-only text-xs text-slate-500">{when > 0 ? "Ya reservado" : "Ingresos"}</p>
+                    <p className="xl:sr-only text-xs text-slate-500">Ingresos</p>
                     <p className="text-[15px] font-bold text-slate-900 tabular-nums">{formatGs(income)}</p>
+                    {pending > 0 && <p className="text-xs font-bold text-[#92400e] tabular-nums">+ {formatGs(pending)} por ingresar</p>}
                     <p className="text-xs text-slate-500 tabular-nums">{year - 1}: {previous > 0 ? formatGsShort(previous) : "—"}</p>
                   </div>
                   <div className="min-w-0 order-last xl:order-none col-span-2 xl:col-span-1 flex items-center gap-2.5">
@@ -263,7 +282,7 @@ export default function GoalsTab({ rentals, isLoadingData, now, onUnsavedChange 
           </div>
         )}
         <p className="text-xs text-slate-500">
-          Los ingresos son los alquileres confirmados con evento en ese mes, igual que en Inicio. En los meses que faltan se cuenta lo ya reservado; los presupuestos y los anulados no suman.
+          Un alquiler suma como ingreso, en el mes de su evento, recién cuando se devolvió y se pagó completo. Mientras tanto, si está confirmado, figura como «por ingresar» y no cuenta para la meta. Los presupuestos y los anulados no suman.
         </p>
       </form>
     </div>

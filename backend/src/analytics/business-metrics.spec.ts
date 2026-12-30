@@ -1,7 +1,10 @@
 import { toDayIndex } from '../common/timezone';
 import {
+  incomeOf,
+  pendingIncome,
   anticipationShare,
   clientKey,
+  countsAsIncome,
   productOccupancy,
   repeatClients,
   suggestion,
@@ -52,7 +55,10 @@ describe('productOccupancy', () => {
     expect(u.unitDays).toBe(260);
     expect(u.peakUnits).toBe(130);
     // Todo de afuera: no usa nada nuestro.
-    const all = { ...r, items: [{ productId: 1, quantity: 20, externalQuantity: 20 }] };
+    const all = {
+      ...r,
+      items: [{ productId: 1, quantity: 20, externalQuantity: 20 }],
+    };
     expect(productOccupancy([all], from, to, today).get(1)).toBeUndefined();
   });
 
@@ -216,5 +222,61 @@ describe('suggestion', () => {
     expect(suggestion(100, 2, 40, 1)).toBeNull();
     expect(suggestion(100, 40, 60, 5)).toBeNull();
     expect(suggestion(0, 0, 0, 0)).toBeNull();
+  });
+});
+
+describe('ingresos', () => {
+  const alquiler = (
+    status: string,
+    totalPrice: number,
+    ...pagos: number[]
+  ) => ({
+    status,
+    totalPrice,
+    payments: pagos.map((amount) => ({ amount })),
+  });
+
+  it('cuenta el total recién cuando está devuelto y pagado completo', () => {
+    expect(incomeOf(alquiler('DEVUELTO', 500_000, 200_000, 300_000))).toBe(
+      500_000,
+    );
+    // Falta pagar (nada o una parte), aunque ya se haya retirado.
+    expect(incomeOf(alquiler('DEVUELTO', 500_000))).toBe(0);
+    expect(incomeOf(alquiler('DEVUELTO', 500_000, 499_999))).toBe(0);
+    // Pagado completo, pero todavía sin entregar o sin retirar.
+    expect(incomeOf(alquiler('ACTIVO', 500_000, 500_000))).toBe(0);
+    // Un anulado nunca es ingreso, aunque haya quedado una seña.
+    expect(incomeOf(alquiler('CANCELADO', 500_000, 500_000))).toBe(0);
+  });
+
+  it('un alquiler sin cargo terminado no queda por ingresar', () => {
+    const sinCargo = alquiler('DEVUELTO', 0);
+    expect(countsAsIncome(sinCargo)).toBe(true);
+    expect(pendingIncome([sinCargo]).count).toBe(0);
+  });
+
+  it('lo confirmado sin terminar queda por ingresar, con lo pagado a cuenta', () => {
+    const confirmados = [
+      alquiler('DEVUELTO', 500_000, 500_000), // ya es ingreso
+      alquiler('DEVUELTO', 300_000, 100_000),
+      alquiler('ACTIVO', 200_000, 200_000),
+      alquiler('ACTIVO', 400_000),
+    ];
+    expect(pendingIncome(confirmados)).toEqual({
+      total: 900_000,
+      count: 3,
+      paid: 300_000,
+    });
+    expect(pendingIncome([])).toEqual({ total: 0, count: 0, paid: 0 });
+  });
+
+  it('cada alquiler confirmado está en uno de los dos lados, nunca en ambos', () => {
+    const confirmados = [
+      alquiler('DEVUELTO', 500_000, 500_000),
+      alquiler('DEVUELTO', 300_000),
+      alquiler('ACTIVO', 200_000, 200_000),
+    ];
+    const ingresos = confirmados.reduce((acc, r) => acc + incomeOf(r), 0);
+    expect(ingresos + pendingIncome(confirmados).total).toBe(1_000_000);
   });
 });

@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { TrendingUp, CalendarDays, MessageCircle, CircleCheck, ArrowRight, Loader2, ClipboardList, Wallet, Banknote } from "lucide-react";
+import { TrendingUp, CalendarDays, MessageCircle, CircleCheck, ArrowRight, Loader2, ClipboardList, Hourglass, Wallet, Banknote } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import {
   MONTHS, bestMonthOfYear, cumulativeByDay, daysInMonth, formatGs, formatGsShort, futureBooked, goalProgress,
-  incomeVsLastMonth, isoOfDay, itemsSummary, oldestPending, mondayOf, monthIncome, monthTitle, occupancyByDay, paraguayTodayIdx, prevMonth, shortDate,
-  stopsForDay, timeAgo, topUsedInMonth, unitsOutByDay, ymOfDay, type AgendaStop, type PanelAlert,
+  incomeVsLastMonth, isoOfDay, itemsSummary, oldestPending, mondayOf, monthIncome, monthTitle, occupancyByDay, paraguayTodayIdx, pendingIncome, pendingIncomeNote,
+  prevMonth, shortDate, stopsForDay, timeAgo, topUsedInMonth, unitsOutByDay, ymOfDay, type AgendaStop, type PanelAlert,
 } from "../../lib/admin-metrics";
 import type { CheckoutIntent, DispatchPlan, PlanStop, Product, Rental } from "../../types";
 import { collectedInMonth, receivables } from "../../lib/payments";
@@ -124,6 +124,7 @@ export default function HomeTab({
 
   // ---- Indicadores ----
   const income = incomeVsLastMonth(rentals, today);
+  const pending = pendingIncome(rentals, year, month);
   const booked = futureBooked(rentals, today);
   const oldestOrder = oldestPending(pendingOrders);
   const closeRate = summary && summary.cierre.pedidos > 0 ? (summary.cierre.confirmados / summary.cierre.pedidos) * 100 : null;
@@ -198,10 +199,32 @@ export default function HomeTab({
           icon={TrendingUp}
           label={`Ingresos de ${MONTHS[month - 1]}`}
           value={loading ? "…" : formatGs(income.current)}
-          note={income.pct === null
-            ? "Sin datos del mes pasado para comparar"
+          note={loading ? "Cargando…" : income.pct === null
+            ? `En ${MONTHS[income.prevMonth - 1]}, al día ${income.prevDate}, todavía no había ingresos`
             : <><Delta pct={income.pct} /> vs. {MONTHS[income.prevMonth - 1]} al día {income.prevDate}</>}
         />
+        <KpiCard
+          icon={Hourglass}
+          label={`Por ingresar de ${MONTHS[month - 1]}`}
+          value={loading ? "…" : formatGs(pending.total)}
+          note={loading ? "Cargando…" : pendingIncomeNote(pending)}
+        />
+        <KpiCard
+          icon={Wallet}
+          label="Por cobrar"
+          value={loading ? "…" : formatGs(toCollect.total)}
+          note={toCollect.count === 0 ? "Nada pendiente: todos los alquileres confirmados están pagados" : `Saldo de ${toCollect.count} ${toCollect.count === 1 ? "alquiler confirmado" : "alquileres confirmados"} (en Alquileres: «Con saldo pendiente»)`}
+        />
+        <KpiCard
+          icon={Banknote}
+          label={`Cobrado en ${MONTHS[month - 1]}`}
+          value={loading ? "…" : formatGs(collected.total)}
+          note={collected.count === 0 ? "Todavía no hay pagos registrados este mes" : `${collected.count} ${collected.count === 1 ? "pago registrado" : "pagos registrados"} con fecha de este mes`}
+        />
+      </section>
+      )}
+      {ownerView && (
+      <section aria-label="Ventas" className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <KpiCard
           icon={CalendarDays}
           label="Reservado a futuro"
@@ -225,22 +248,6 @@ export default function HomeTab({
                 ? <>{summary.cierre.confirmados} de {summary.cierre.pedidos} pedidos terminaron en alquiler {closeRate !== null && prevCloseRate !== null && <> · <Delta pct={closeRate - prevCloseRate} suffix=" pts" /></>}</>
                 : "Nadie pidió por WhatsApp en los últimos 30 días"
               : "Cargando…"}
-        />
-      </section>
-      )}
-      {ownerView && (
-      <section aria-label="Cobros" className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <KpiCard
-          icon={Wallet}
-          label="Por cobrar"
-          value={loading ? "…" : formatGs(toCollect.total)}
-          note={toCollect.count === 0 ? "Nada pendiente: todos los alquileres confirmados están pagados" : `Saldo de ${toCollect.count} ${toCollect.count === 1 ? "alquiler confirmado" : "alquileres confirmados"} (en Alquileres: «Con saldo pendiente»)`}
-        />
-        <KpiCard
-          icon={Banknote}
-          label={`Cobrado en ${MONTHS[month - 1]}`}
-          value={loading ? "…" : formatGs(collected.total)}
-          note={collected.count === 0 ? "Todavía no hay pagos registrados este mes" : `${collected.count} ${collected.count === 1 ? "pago registrado" : "pagos registrados"} con fecha de este mes`}
         />
       </section>
       )}
@@ -403,7 +410,7 @@ export default function HomeTab({
             {goal !== null && <span className="inline-flex items-center gap-1.5 text-xs text-slate-700"><span className="w-4.5 border-t-2 border-dashed border-[#0f7a4d]" />Meta</span>}
           </div>
           <CumulativeChart current={cumThis} previous={cumPrev} todayDate={ymOfDay(today).date} goal={goal} />
-          <p className="text-xs text-slate-500">Ingresos acumulados día por día según la fecha del evento. La línea de {MONTHS[month - 1]} incluye lo ya reservado para los días que faltan.</p>
+          <p className="text-xs text-slate-500">Ingresos acumulados según la fecha del evento. Solo cuenta lo ya devuelto y pagado completo: lo demás está en «Por ingresar».</p>
         </section>
         )}
 

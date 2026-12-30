@@ -8,6 +8,49 @@
  * de Paraguay.
  */
 
+import { isFinishedRental } from '../customers/customer-link';
+import { paidTotal } from '../rentals/payments';
+
+export interface IncomeRental {
+  status: string;
+  totalPrice: number;
+  payments: { amount: number }[];
+}
+
+/**
+ * Un alquiler cuenta como ingreso recién cuando está terminado: confirmado,
+ * entregado, retirado y pagado completo. Misma regla que countsAsIncome en
+ * frontend/src/lib/admin-metrics.ts: si cambia una, cambiar la otra.
+ */
+export function countsAsIncome(rental: IncomeRental): boolean {
+  return isFinishedRental(rental, paidTotal(rental.payments));
+}
+
+/** Lo que un alquiler suma como ingreso: su total si ya está terminado; si no, 0. */
+export function incomeOf(rental: IncomeRental): number {
+  return countsAsIncome(rental) ? Number(rental.totalPrice) : 0;
+}
+
+/**
+ * Lo confirmado que todavía no es ingreso: falta devolver, pagar o las dos
+ * cosas. Recibe solo alquileres confirmados (sin presupuestos ni anulados).
+ * `paid` es lo que esos clientes ya pagaron a cuenta (está incluido en `total`).
+ */
+export function pendingIncome(rentals: IncomeRental[]): {
+  total: number;
+  count: number;
+  paid: number;
+} {
+  const pending = { total: 0, count: 0, paid: 0 };
+  for (const r of rentals) {
+    if (countsAsIncome(r)) continue;
+    pending.total += Number(r.totalPrice);
+    pending.count += 1;
+    pending.paid += paidTotal(r.payments);
+  }
+  return pending;
+}
+
 export interface MetricItem {
   productId: number;
   quantity: number;
