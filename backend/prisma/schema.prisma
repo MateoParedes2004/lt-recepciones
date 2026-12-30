@@ -396,6 +396,16 @@ model Counter {
   last Int
 }
 
+// Meta de ingresos de un mes (pestaña Metas del panel). Un mes sin fila no tiene
+// meta. El avance no se guarda: sale de los alquileres con evento en ese mes.
+model MonthlyGoal {
+  year   Int
+  month  Int // 1 a 12
+  amount Int // Guaraníes enteros
+
+  @@id([year, month])
+}
+
 // Marcas internas de la aplicación (ej. "esta migración de datos ya se hizo").
 model AppMeta {
   key       String   @id

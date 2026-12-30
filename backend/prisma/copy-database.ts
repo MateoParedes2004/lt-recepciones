@@ -51,6 +51,7 @@ const TABLES = [
   'CheckoutIntent',
   'CheckoutIntentItem',
   'AppMeta',
+  'MonthlyGoal',
   'Counter',
   'Payment',
   'RentalDamage',
