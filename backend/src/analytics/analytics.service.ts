@@ -18,6 +18,9 @@ import { MANTELES_CATEGORY_NAME, acceptsColor } from '../common/categories';
 import {
   anticipationShare,
   clientKey,
+  countsAsIncome,
+  incomeOf,
+  pendingIncome,
   productOccupancy,
   repeatClients,
   suggestion,
@@ -518,7 +521,8 @@ export class AnalyticsService {
         }),
         this.prisma.rental.findMany({
           // Un alquiler anulado nunca se concretó, y un presupuesto todavía no:
-          // ninguno suma ingresos, unidades ni conversión.
+          // ninguno suma unidades ni conversión. Los demás suman ingresos
+          // recién cuando están terminados (ver countsAsIncome).
           where: {
             eventDate: { gte: calStart, lte: calEnd },
             status: { notIn: ['CANCELADO', 'PRESUPUESTO'] },
@@ -526,6 +530,7 @@ export class AnalyticsService {
           include: {
             items: { include: { product: { include: { category: true } } } },
             city: true,
+            payments: { select: { amount: true } },
             damages: {
               select: {
                 quantity: true,
@@ -565,13 +570,14 @@ export class AnalyticsService {
     > = {};
 
     alquileres.forEach((rental) => {
+      const esIngreso = countsAsIncome(rental);
       rental.items.forEach((item) => {
         if (!item.product) return; // Por si el producto fue borrado
 
         const precioUnitario = Number(
           item.unitPrice ?? item.product.pricePerDay,
         );
-        const ingresoItem = item.quantity * precioUnitario;
+        const ingresoItem = esIngreso ? item.quantity * precioUnitario : 0;
 
         if (!productStats[item.productId]) {
           productStats[item.productId] = {
@@ -598,7 +604,7 @@ export class AnalyticsService {
       .slice(0, 4);
 
     const ingresosPorCategoria = Object.values(categoryStats).sort(
-      (a, b) => b.ingresos - a.ingresos,
+      (a, b) => b.ingresos - a.ingresos || b.alquileres - a.alquileres,
     );
 
     // --- DEMANDA POR CIUDAD ---
@@ -611,10 +617,11 @@ export class AnalyticsService {
       if (!cityStats[ciudad])
         cityStats[ciudad] = { ciudad, alquileres: 0, ingresos: 0 };
       cityStats[ciudad].alquileres += 1;
-      cityStats[ciudad].ingresos += Number(rental.totalPrice);
+      cityStats[ciudad].ingresos += incomeOf(rental);
     });
+    // Es demanda: ordena por cantidad de alquileres, no por lo ya ingresado.
     const demandaPorCiudad = Object.values(cityStats).sort(
-      (a, b) => b.ingresos - a.ingresos,
+      (a, b) => b.alquileres - a.alquileres || b.ingresos - a.ingresos,
     );
 
     // --- DATOS PARA LOS GRÁFICOS (buckets de tiempo) ---
@@ -624,6 +631,8 @@ export class AnalyticsService {
     type ChartPoint = {
       name: string;
       ingresos: number;
+      /** Total de lo confirmado, haya ingresado o no (para el ticket promedio). */
+      confirmado: number;
       pedidos: number;
       visitas: number;
       visitasAnterior: number;
@@ -633,6 +642,7 @@ export class AnalyticsService {
     const emptyPoint = (name: string): ChartPoint => ({
       name,
       ingresos: 0,
+      confirmado: 0,
       pedidos: 0,
       visitas: 0,
       visitasAnterior: 0,
@@ -680,7 +690,8 @@ export class AnalyticsService {
       const p = at(bucketOfCalendarDate(r.eventDate));
       if (!p) return;
       p.pedidos += 1;
-      p.ingresos += Number(r.totalPrice);
+      p.ingresos += incomeOf(r);
+      p.confirmado += Number(r.totalPrice);
     });
     checkoutIntents.forEach((c) => {
       const p = at(bucketOfRealDate(c.createdAt));
@@ -825,16 +836,16 @@ export class AnalyticsService {
     };
 
     // --- KPIs ---
-    const totalIngresos = alquileres.reduce(
-      (acc, r) => acc + Number(r.totalPrice),
-      0,
-    );
+    const totalIngresos = alquileres.reduce((acc, r) => acc + incomeOf(r), 0);
+    const porIngresar = pendingIncome(alquileres);
     const totalAlquileres = alquileres.length;
     // Lo que se les pagó a otras empresas por las unidades que se trajeron para
     // completar pedidos (ver RentalItem.externalQuantity). Es un gasto: no
     // descuenta del ingreso (el cliente pagó el pedido completo), se muestra
-    // aparte y la ganancia es la diferencia.
+    // aparte. La ganancia compara los ingresos con el gasto de esos mismos
+    // alquileres: el de uno que todavía no ingresó no se resta.
     let gastosTerceros = 0;
+    let gastosDeLoIngresado = 0;
     let unidadesTerceros = 0;
     let alquileresConTerceros = 0;
     let terceroSinCosto = 0;
@@ -845,12 +856,15 @@ export class AnalyticsService {
         conTerceros = true;
         unidadesTerceros += item.externalQuantity;
         if (item.externalCost == null) terceroSinCosto += 1;
-        else gastosTerceros += item.externalCost;
+        else {
+          gastosTerceros += item.externalCost;
+          if (countsAsIncome(r)) gastosDeLoIngresado += item.externalCost;
+        }
       }
       if (conTerceros) alquileresConTerceros += 1;
     }
     // Lo que volvió roto o faltó en los alquileres del período (ver
-    // RentalDamage). Lo cobrado al cliente ya está dentro de los ingresos.
+    // RentalDamage). Lo cobrado al cliente ya está dentro del total del alquiler.
     let unidadesRotas = 0;
     let cobroRoturas = 0;
     const rotasPorProducto = new Map<string, number>();
@@ -949,7 +963,9 @@ export class AnalyticsService {
     const kpis = {
       manteles,
       totalIngresos,
-      ticketPromedio: totalAlquileres ? totalIngresos / totalAlquileres : 0,
+      porIngresar,
+      // Cuánto vale un alquiler: promedia todo lo confirmado, no solo lo ingresado.
+      ticketPromedio: promedio(alquileres.map((r) => Number(r.totalPrice))),
       totalAlquileres,
       totalVisitas,
       totalVisitasAnterior,
@@ -969,7 +985,7 @@ export class AnalyticsService {
       alquileresDevueltos,
       alquileresReservados,
       gastosTerceros,
-      gananciaNeta: totalIngresos - gastosTerceros,
+      gananciaNeta: totalIngresos - gastosDeLoIngresado,
       unidadesTerceros,
       alquileresConTerceros,
       terceroSinCosto,
@@ -1018,7 +1034,9 @@ export class AnalyticsService {
     alquileres: {
       eventDate: Date;
       createdAt: Date;
+      status: string;
       totalPrice: number;
+      payments: { amount: number }[];
       items: {
         productId: number;
         quantity: number;
@@ -1056,7 +1074,9 @@ export class AnalyticsService {
           clientName: true,
           clientPhone: true,
           eventDate: true,
+          status: true,
           totalPrice: true,
+          payments: { select: { amount: true } },
         },
       }),
       // Lo que estuvo afuera en algún día del período (aunque el evento haya
@@ -1094,7 +1114,7 @@ export class AnalyticsService {
       enRango(r.eventDate, prevFrom, prevTo),
     );
     const ingresosAnteriores = anteriores.reduce(
-      (acc, r) => acc + Number(r.totalPrice),
+      (acc, r) => acc + incomeOf(r),
       0,
     );
     const claves = historial.map((r) => ({
@@ -1108,7 +1128,8 @@ export class AnalyticsService {
       totalIngresos: ingresosAnteriores,
       totalAlquileres: anteriores.length,
       ticketPromedio: anteriores.length
-        ? ingresosAnteriores / anteriores.length
+        ? (ingresosAnteriores + pendingIncome(anteriores).total) /
+          anteriores.length
         : 0,
       totalVisitas: totalVisitasAnterior,
       clientesRepitenPct: recurrentesAnteriores.clientes
@@ -1127,14 +1148,17 @@ export class AnalyticsService {
     const ingresosMensuales = {
       anio: year,
       actual: Array.from({ length: 12 }, () => 0),
+      // Confirmado del año elegido que todavía no es ingreso.
+      porIngresar: Array.from({ length: 12 }, () => 0),
       anterior: Array.from({ length: 12 }, () => 0),
     };
     for (const r of historial) {
       const y = r.eventDate.getUTCFullYear();
       const m = r.eventDate.getUTCMonth();
-      if (y === year) ingresosMensuales.actual[m] += Number(r.totalPrice);
-      else if (y === year - 1)
-        ingresosMensuales.anterior[m] += Number(r.totalPrice);
+      if (y === year) {
+        const serie = countsAsIncome(r) ? 'actual' : 'porIngresar';
+        ingresosMensuales[serie][m] += Number(r.totalPrice);
+      } else if (y === year - 1) ingresosMensuales.anterior[m] += incomeOf(r);
     }
 
     // --- Rendimiento por producto ---
@@ -1157,6 +1181,7 @@ export class AnalyticsService {
       { veces: number; unidades: number; ingresos: number }
     >();
     for (const r of alquileres) {
+      const esIngreso = countsAsIncome(r);
       const vistos = new Set<number>();
       for (const item of r.items) {
         const row = ventas.get(item.productId) ?? {
@@ -1167,9 +1192,10 @@ export class AnalyticsService {
         if (!vistos.has(item.productId)) row.veces += 1;
         vistos.add(item.productId);
         row.unidades += item.quantity;
-        row.ingresos +=
-          item.quantity *
-          Number(item.unitPrice ?? item.product?.pricePerDay ?? 0);
+        if (esIngreso)
+          row.ingresos +=
+            item.quantity *
+            Number(item.unitPrice ?? item.product?.pricePerDay ?? 0);
         ventas.set(item.productId, row);
       }
     }

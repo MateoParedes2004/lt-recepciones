@@ -4,12 +4,15 @@
 // Fechas: eventDate/returnDate son fechas de CALENDARIO (medianoche UTC) y se
 // manejan como "número de día" (días desde 1970-01-01), igual que el backend.
 // Los criterios son los mismos que Estadísticas y AvailabilityService:
-// - Ingresos: alquileres cuyo EVENTO cae en el período, sin presupuestos ni anulados.
+// - Ingresos: alquileres cuyo EVENTO cae en el período y que ya están terminados:
+//   confirmados, entregados, retirados y pagados completo (ver countsAsIncome).
+//   Lo confirmado que todavía no cumple todo eso es "por ingresar".
 // - Ocupación: un alquiler ACTIVO ocupa del día del evento al de devolución,
 //   ambos inclusive; si está atrasado, hasta hoy. Los DEVUELTO, hasta su devolución.
 
 import type { CheckoutIntent, Product, Rental } from "../types";
 import { describeWithColor } from "./manteles";
+import { hasPendingBalance, paidOf } from "./payments";
 
 export const DAY_MS = 86_400_000;
 /** Paraguay está en UTC-3 todo el año (desde octubre de 2024). */
@@ -49,48 +52,73 @@ export function prevMonth(year: number, month: number): { year: number; month: n
   return month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 };
 }
 
-/** Se concretó (o se va a concretar): cuenta para ingresos. */
+/**
+ * Cuenta como ingreso recién cuando se devolvió y se pagó completo. DEVUELTO
+ * implica que antes se confirmó y se entregó. Misma regla que countsAsIncome en
+ * backend/src/analytics/business-metrics.ts: si cambia una, cambiar la otra.
+ */
 export function countsAsIncome(r: Rental): boolean {
-  return r.status !== "CANCELADO" && r.status !== "PRESUPUESTO";
+  return r.status === "DEVUELTO" && !hasPendingBalance(r);
 }
 
-function inMonth(r: Rental, year: number, month: number): boolean {
+/** ¿El evento es de ese mes? Sin mes: ¿es de ese año? */
+function inMonth(r: Rental, year: number, month?: number): boolean {
   const { year: y, month: m } = ymOfDay(dayOf(r.eventDate));
-  return y === year && m === month;
+  return y === year && (month === undefined || m === month);
 }
 
-/** Ingresos de un mes (todos los eventos del mes, ya pasados o por venir). */
+/** Ingresos de un mes: los eventos del mes que ya están devueltos y pagados completo. */
 export function monthIncome(rentals: Rental[], year: number, month: number): number {
   return rentals.reduce((acc, r) => (countsAsIncome(r) && inMonth(r, year, month) ? acc + (Number(r.totalPrice) || 0) : acc), 0);
 }
 
+export interface PendingIncome { total: number; count: number; paid: number }
+
 /**
- * Ingresos que ese mes TENÍA cargados en un momento dado (cutoff, ms): los
- * alquileres creados hasta ese momento que hoy siguen vigentes, más los que se
- * anularon DESPUÉS (en ese momento todavía contaban). Sirve para comparar el
+ * Lo confirmado de un mes (o de todo el año, sin mes) que todavía no es ingreso:
+ * falta devolver, pagar o las dos cosas. Ingresos + por ingresar = todo lo confirmado. `paid` es lo
+ * que esos clientes ya pagaron a cuenta (está incluido en `total`).
+ */
+export function pendingIncome(rentals: Rental[], year: number, month?: number): PendingIncome {
+  const pending = { total: 0, count: 0, paid: 0 };
+  for (const r of rentals) {
+    const confirmed = r.status === "ACTIVO" || r.status === "DEVUELTO";
+    if (!confirmed || countsAsIncome(r) || !inMonth(r, year, month)) continue;
+    pending.total += Number(r.totalPrice) || 0;
+    pending.count += 1;
+    pending.paid += paidOf(r);
+  }
+  return pending;
+}
+
+/** Aclaración del contenedor "Por ingresar" (igual en Inicio, Metas y Estadísticas). */
+export function pendingIncomeNote({ count, paid }: PendingIncome): string {
+  if (count === 0) return "Ningún alquiler confirmado pendiente";
+  const rentals = count === 1 ? "1 alquiler confirmado" : `${count} alquileres confirmados`;
+  return `${rentals} sin pagar completo o sin devolver${paid > 0 ? ` · ya pagaron ${formatGs(paid)} a cuenta` : ""}`;
+}
+
+/**
+ * Lo que ese mes YA había ingresado al terminar un día: los alquileres que para
+ * entonces estaban devueltos y con todos sus pagos hechos. Sirve para comparar el
  * mes en curso con el anterior "a la misma altura" y no contra el mes completo.
  */
-export function monthIncomeAsOf(rentals: Rental[], year: number, month: number, cutoff: number): number {
-  return rentals.reduce((acc, r) => {
-    if (!inMonth(r, year, month) || Date.parse(r.createdAt) > cutoff) return acc;
-    const vigente =
-      countsAsIncome(r) || (r.status === "CANCELADO" && r.cancelledAt != null && Date.parse(r.cancelledAt) > cutoff);
-    return vigente ? acc + (Number(r.totalPrice) || 0) : acc;
-  }, 0);
+export function monthIncomeAsOf(rentals: Rental[], year: number, month: number, day: number): number {
+  const finishedByThen = rentals.filter((r) =>
+    (!r.returnedAt || paraguayTodayIdx(Date.parse(r.returnedAt)) <= day) && (r.payments ?? []).every((p) => dayOf(p.paidAt) <= day));
+  return monthIncome(finishedByThen, year, month);
 }
 
 /**
  * Comparación del mes en curso contra el anterior a la misma altura: lo que
- * el mes pasado tenía cargado al final del mismo día del mes (en Paraguay).
+ * el mes pasado ya había ingresado al final del mismo día del mes (en Paraguay).
  */
 export function incomeVsLastMonth(rentals: Rental[], today: number) {
   const { year, month, date } = ymOfDay(today);
   const prev = prevMonth(year, month);
   const prevDate = Math.min(date, daysInMonth(prev.year, prev.month));
-  // Fin del día prevDate en Paraguay = medianoche del día siguiente + 3 h (UTC).
-  const cutoff = Date.UTC(prev.year, prev.month - 1, prevDate + 1) + PARAGUAY_OFFSET_MS - 1;
   const current = monthIncome(rentals, year, month);
-  const previous = monthIncomeAsOf(rentals, prev.year, prev.month, cutoff);
+  const previous = monthIncomeAsOf(rentals, prev.year, prev.month, firstDayOfMonth(prev.year, prev.month) + prevDate - 1);
   return {
     current,
     previous,
